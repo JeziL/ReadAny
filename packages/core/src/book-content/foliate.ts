@@ -103,8 +103,8 @@ function readRange(
   from: string | undefined,
   until: string | undefined,
   toCfi: (range: Range) => string | undefined,
+  visible?: Range,
   scan?: {
-    visible?: Range;
     anchors: Map<string, Entry>;
     chapter?: Entry;
     visit: (
@@ -118,7 +118,6 @@ function readRange(
   const body = doc.body ?? doc.getElementsByTagName("body")[0];
   if (!body) throw new ContentError("NO_TEXT_LAYER");
   const segments: Segment[] = [];
-  const visible = scan?.visible;
   let active = !from;
   let ended = false;
   let start: Text | undefined;
@@ -211,19 +210,38 @@ export function openFoliateDocument(
       }
     };
   }
+  function verifySection(through: ReadBoundary) {
+    const base = sections[through.sectionIndex]?.cfi;
+    if (
+      !Number.isSafeInteger(through.sectionIndex) ||
+      !base ||
+      !through.cfi.startsWith(`${base.slice(0, -1)}!`)
+    )
+      throw new ContentError("NO_CURRENT_LOCATION");
+  }
+
+  function visibleRange(doc: Document, through: ReadBoundary) {
+    const resolved = book.resolveCFI?.(through.cfi);
+    if (!resolved || resolved.index !== through.sectionIndex)
+      throw new ContentError("NO_CURRENT_LOCATION");
+    const visible = resolved.anchor(doc);
+    // A bad anchor may resolve to the entire body. Verify both the round trip
+    // and the actual page captured at send time before exposing text or titles.
+    if (
+      !visible ||
+      toCfi(sections[through.sectionIndex])(visible) !== through.cfi ||
+      !through.visibleText ||
+      visible.toString().trim().slice(0, 2000) !== through.visibleText
+    )
+      throw new ContentError("UNVERIFIED_POSITION");
+    return visible;
+  }
+
   // The spine, not the TOC, owns the text. Parent ranges overlap children,
   // and a missing navigation anchor must never discard a readable resource.
   function scan(request: TextSearchRequest, signal?: AbortSignal, through?: ReadBoundary) {
     const size = through ? through.sectionIndex + 1 : sections.length;
-    if (through) {
-      const base = sections[through.sectionIndex]?.cfi;
-      if (
-        !Number.isSafeInteger(through.sectionIndex) ||
-        !base ||
-        !through.cfi.startsWith(`${base.slice(0, -1)}!`)
-      )
-        throw new ContentError("NO_CURRENT_LOCATION");
-    }
+    if (through) verifySection(through);
     const starts = new Map<number, Entry[]>();
     for (const entry of entries) {
       const group = starts.get(entry.start) ?? [];
@@ -248,22 +266,7 @@ export function openFoliateDocument(
       async (index, visit) => {
         const section = sections[index];
         const doc = await section.createDocument();
-        let visible: Range | undefined;
-        if (index === through?.sectionIndex) {
-          const resolved = book.resolveCFI?.(through.cfi);
-          if (!resolved || resolved.index !== index) throw new ContentError("NO_CURRENT_LOCATION");
-          visible = resolved.anchor(doc);
-          // Foliate may fall back to the entire body for a bad anchor.
-          // Verify both the round trip and the page captured at send time.
-          if (
-            !visible ||
-            toCfi(section)(visible) !== through.cfi ||
-            !through.visibleText ||
-            visible.toString().trim().slice(0, 2000) !== through.visibleText
-          ) {
-            throw new ContentError("UNVERIFIED_POSITION");
-          }
-        }
+        const visible = index === through?.sectionIndex ? visibleRange(doc, through) : undefined;
         const { chapter, anchors } = locations[index];
         // If the first boundary is broken, don't attribute its text to the
         // previous chapter. A later valid boundary restores the real title.
@@ -272,8 +275,7 @@ export function openFoliateDocument(
           first &&
           !doc.getElementById(first) &&
           !Array.from(doc.getElementsByTagName("a")).some((a) => a.getAttribute("name") === first);
-        readRange(doc, undefined, undefined, toCfi(section), {
-          visible,
+        readRange(doc, undefined, undefined, toCfi(section), visible, {
           anchors,
           chapter: missing ? undefined : chapter,
           visit(text, chapter, locate, beforePage) {
@@ -290,34 +292,66 @@ export function openFoliateDocument(
       signal,
     );
   }
+  function metadata({ id, title, href, path, start, end }: Entry): Chapter {
+    return { id, title, href, path, start, end };
+  }
+
+  // Several chapters can start in the same XHTML resource. Compare their
+  // actual anchors to the page end before exposing even their names or count.
+  async function prefix(through: ReadBoundary) {
+    verifySection(through);
+    const doc = await sections[through.sectionIndex].createDocument();
+    const visible = visibleRange(doc, through);
+    const allowed = entries.filter((entry) => {
+      if (entry.start !== through.sectionIndex) return entry.start < through.sectionIndex;
+      const id = entry.from.fragment;
+      if (!id) return true;
+      const anchor =
+        doc.getElementById(id) ??
+        Array.from(doc.getElementsByTagName("a")).find((a) => a.getAttribute("name") === id);
+      return anchor && visible.comparePoint(anchor, 0) <= 0;
+    });
+    return { doc, visible, allowed };
+  }
+
+  async function read(chapterId: string, through?: ReadBoundary) {
+    const bound = through && (await prefix(through));
+    const entry = (bound?.allowed ?? entries).find((e) => e.id === chapterId);
+    if (!entry) throw new ContentError("CHAPTER_NOT_FOUND");
+    const result: Segment[] = [];
+    const end = Math.min(entry.end, through?.sectionIndex ?? entry.end);
+    for (let i = entry.start; i <= end; i++) {
+      const section = sections[i];
+      const current = i === through?.sectionIndex ? bound : undefined;
+      const doc = current?.doc ?? (await section.createDocument());
+      const segments = readRange(
+        doc,
+        i === entry.start ? entry.from.fragment : undefined,
+        i === entry.until.index ? entry.until.fragment : undefined,
+        toCfi(section),
+        current?.visible,
+      );
+      result.push(...segments);
+    }
+    if (!result.length) throw new ContentError("NO_TEXT_LAYER");
+    return result;
+  }
+
   return {
-    chapters: entries.map(({ id, title, href, path, start, end }) => ({
-      id,
-      title,
-      href,
-      path,
-      start,
-      end,
-    })),
+    chapters: entries.map(metadata),
+    async chaptersThrough(through) {
+      const { allowed } = await prefix(through);
+      // A chapter may end at another heading within the current file.
+      // Only a verified, already reached boundary proves complete coverage.
+      const starts = new Set(allowed.map((entry) => entry.from));
+      return allowed.map((entry) => ({
+        ...metadata(entry),
+        clipped: entry.end >= through.sectionIndex && !starts.has(entry.until),
+      }));
+    },
+    readThrough: (id, through) => read(id, through),
     search: (request, signal) => scan(request, signal),
     searchPrefix: (request, through, signal) => scan(request, signal, through),
-    async read(chapterId) {
-      const entry = entries.find((e) => e.id === chapterId);
-      if (!entry) throw new ContentError("CHAPTER_NOT_FOUND");
-      const result: Segment[] = [];
-      for (let i = entry.start; i <= entry.end; i++) {
-        const section = sections[i];
-        const doc = await section.createDocument();
-        const segments = readRange(
-          doc,
-          i === entry.start ? entry.from.fragment : undefined,
-          i === entry.until.index ? entry.until.fragment : undefined,
-          toCfi(section),
-        );
-        result.push(...segments);
-      }
-      if (!result.length) throw new ContentError("NO_TEXT_LAYER");
-      return result;
-    },
+    read: (id) => read(id),
   };
 }

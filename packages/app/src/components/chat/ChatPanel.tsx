@@ -107,6 +107,7 @@ export function ChatPanel({ book, onNavigateToCitation }: ChatPanelProps) {
     return () => document.removeEventListener("mousedown", handler);
   }, [showExportMenu]);
 
+  const [protectReading, setProtectReading] = useState(false);
   const handleSend = useCallback(
     (content: string, deepThinking = false, spoilerFree = false, quotes?: AttachedQuote[]) => {
       const { aiConfig } = useSettingsStore.getState();
@@ -455,7 +456,7 @@ export function ChatPanel({ book, onNavigateToCitation }: ChatPanelProps) {
                 <button
                   key={text}
                   type="button"
-                  onClick={() => handleSend(text)}
+                  onClick={() => handleSend(text, false, protectReading)}
                   className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-muted/70"
                 >
                   {text}
@@ -469,6 +470,8 @@ export function ChatPanel({ book, onNavigateToCitation }: ChatPanelProps) {
       {/* Input */}
       <div className="shrink-0 px-2 pb-2 pt-1">
         <ChatInput
+          spoilerFree={protectReading}
+          onSpoilerFreeChange={setProtectReading}
           onSend={handleSend}
           onStop={stopStream}
           isStreaming={isStreaming}

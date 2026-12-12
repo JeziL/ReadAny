@@ -78,8 +78,13 @@ export function markRunningToolCallPartsAsError(
 /** Only show coverage when a chapter read supplied it, including in restored chats. */
 export function getChapterReadLabel(part: ToolCallPart) {
   if (part.name !== "read_chapter" || part.status !== "completed") return;
-  const result = part.result as { title?: unknown; coverage?: { complete?: unknown } } | null;
+  const result = part.result as {
+    title?: unknown;
+    coverage?: { scope?: string; complete?: unknown };
+  } | null;
   if (typeof result?.title !== "string" || typeof result.coverage?.complete !== "boolean") return;
+  if (result.coverage.scope === "chapter_prefix")
+    return { key: "toolLabels.chapterPrefix", title: result.title };
   return {
     key: result.coverage.complete ? "toolLabels.chapterComplete" : "toolLabels.chapterPartial",
     title: result.title,

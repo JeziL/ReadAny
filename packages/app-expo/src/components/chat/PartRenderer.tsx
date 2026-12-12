@@ -138,6 +138,7 @@ function ReasoningPartView({ part }: { part: ReasoningPart }) {
 
 const TOOL_LABEL_KEYS: Record<string, string> = {
   tagBooks: "toolLabels.tagBooks",
+  listBookGroups: "toolLabels.manageBookGroups",
   manageBookGroups: "toolLabels.manageBookGroups",
   manageBookTags: "toolLabels.manageBookTags",
   updateBookMetadata: "toolLabels.updateBookMetadata",
@@ -271,7 +272,9 @@ function ToolCallPartView({ part }: { part: ToolCallPart }) {
           {hasError && (
             <View style={s.errorBlock}>
               <Text style={s.errorTitle}>{t("streaming.toolFailedDetail", "工具调用失败")}</Text>
-              <Text style={s.errorText}>{errorMessage || t("streaming.toolFailed", "调用失败")}</Text>
+              <Text style={s.errorText}>
+                {errorMessage || t("streaming.toolFailed", "调用失败")}
+              </Text>
             </View>
           )}
         </View>

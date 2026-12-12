@@ -105,6 +105,16 @@ describe("highlight-queries", () => {
   });
 
   describe("getAllHighlights", () => {
+    it("filters before limiting results and never widens an empty book filter", async () => {
+      mockSelect.mockResolvedValue([]);
+      expect(await getAllHighlights(21, { bookIds: [] })).toEqual([]);
+      expect(mockSelect).not.toHaveBeenCalled();
+      await getAllHighlights(21, { bookIds: ["b1", "b2"], withNotes: true });
+      expect(mockSelect).toHaveBeenCalledWith(
+        "SELECT * FROM highlights WHERE book_id IN (?,?) AND note IS NOT NULL AND note <> '' ORDER BY created_at DESC LIMIT ?",
+        ["b1", "b2", 21],
+      );
+    });
     it("respects limit parameter", async () => {
       mockSelect.mockResolvedValue([]);
 

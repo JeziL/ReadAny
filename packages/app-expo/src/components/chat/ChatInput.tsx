@@ -34,6 +34,8 @@ interface ChatInputProps {
     spoilerFree: boolean,
     quotes?: AttachedQuote[],
   ) => void;
+  spoilerFree?: boolean;
+  onSpoilerFreeChange?: (value: boolean) => void;
   onStop?: () => void;
   isStreaming?: boolean;
   quotes?: AttachedQuote[];
@@ -48,6 +50,8 @@ const INPUT_PADDING_VERTICAL = 16;
 
 export function ChatInput({
   onSend,
+  spoilerFree = false,
+  onSpoilerFreeChange,
   onStop,
   isStreaming,
   quotes = [],
@@ -57,7 +61,6 @@ export function ChatInput({
 }: ChatInputProps) {
   const [text, setText] = useState("");
   const [deepThinking, setDeepThinking] = useState(false);
-  const [spoilerFree, setSpoilerFree] = useState(false);
   const [inputHeight, setInputHeight] = useState(SINGLE_LINE_INPUT_HEIGHT);
   const { t } = useTranslation();
   const colors = useColors();
@@ -160,16 +163,21 @@ export function ChatInput({
               </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[s.deepThinkBtn, spoilerFree && s.deepThinkBtnActive]}
-              onPress={() => setSpoilerFree(!spoilerFree)}
-              activeOpacity={0.7}
-            >
-              <EyeOffIcon size={13} color={spoilerFree ? colors.primary : colors.mutedForeground} />
-              <Text style={[s.deepThinkText, spoilerFree && s.deepThinkTextActive]}>
-                {t("chat.spoilerFree", "防剧透")}
-              </Text>
-            </TouchableOpacity>
+            {onSpoilerFreeChange && (
+              <TouchableOpacity
+                style={[s.deepThinkBtn, spoilerFree && s.deepThinkBtnActive]}
+                onPress={() => onSpoilerFreeChange(!spoilerFree)}
+                activeOpacity={0.7}
+              >
+                <EyeOffIcon
+                  size={13}
+                  color={spoilerFree ? colors.primary : colors.mutedForeground}
+                />
+                <Text style={[s.deepThinkText, spoilerFree && s.deepThinkTextActive]}>
+                  {t("chat.spoilerFree", "防剧透")}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           <View style={s.actionButtons}>

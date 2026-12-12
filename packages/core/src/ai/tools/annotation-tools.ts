@@ -10,8 +10,10 @@ export function createGetAnnotationsTool(bookId: string): ToolDefinition {
   return {
     name: "getAnnotations",
     description:
-      "Get the user's highlights and notes from the book. Use this to reference what the user has marked as important.",
+      "Page through the user's highlights and notes in this book. Repeat the same filters with nextOffset to continue.",
     parameters: {
+      offset: { type: "number", description: "Use the previous nextOffset, starting at 0" },
+      query: { type: "string", description: "Substring of the text, note, title or chapter" },
       type: {
         type: "string",
         description: "'highlights' for highlights only, 'notes' for notes only, 'all' for both",
@@ -20,14 +22,27 @@ export function createGetAnnotationsTool(bookId: string): ToolDefinition {
     execute: async (args) => {
       const type = (args.type as string) || "all";
 
+      if (!["highlights", "notes", "all"].includes(type))
+        return { error: "INVALID_ANNOTATION_TYPE" };
+      const offset = Number.isSafeInteger(args.offset) ? Math.max(0, Number(args.offset)) : 0;
+      const end = offset + 20;
+      const query = String(args.query ?? "")
+        .trim()
+        .toLowerCase();
+      const matches = (...fields: (string | undefined)[]) =>
+        !query || fields.some((value) => value?.toLowerCase().includes(query));
+      let more = false;
       const result: {
         highlights?: Array<{ text: string; note?: string; chapterTitle?: string; color: string }>;
         notes?: Array<{ title: string; content: string; chapterTitle?: string }>;
       } = {};
 
       if (type === "highlights" || type === "all") {
-        const highlights = await getHighlights(bookId);
-        result.highlights = highlights.slice(0, 20).map((h) => ({
+        const highlights = (await getHighlights(bookId)).filter((h) =>
+          matches(h.text, h.note, h.chapterTitle),
+        );
+        more ||= highlights.length > end;
+        result.highlights = highlights.slice(offset, end).map((h) => ({
           text: h.text,
           note: h.note,
           chapterTitle: h.chapterTitle,
@@ -36,15 +51,18 @@ export function createGetAnnotationsTool(bookId: string): ToolDefinition {
       }
 
       if (type === "notes" || type === "all") {
-        const notes = await getNotes(bookId);
-        result.notes = notes.slice(0, 20).map((n) => ({
+        const notes = (await getNotes(bookId)).filter((n) =>
+          matches(n.title, n.content, n.chapterTitle),
+        );
+        more ||= notes.length > end;
+        result.notes = notes.slice(offset, end).map((n) => ({
           title: n.title,
           content: n.content,
           chapterTitle: n.chapterTitle,
         }));
       }
 
-      return result;
+      return { ...result, nextOffset: more ? end : undefined, complete: !more };
     },
   };
 }

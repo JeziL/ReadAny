@@ -9,6 +9,8 @@ export interface Chapter {
   /** Inclusive spine bounds, independent of the display ordinal. */
   start: number;
   end: number;
+  /** Set on a scoped directory when the page ends inside this chapter. */
+  clipped?: boolean;
 }
 
 export interface Segment {
@@ -19,6 +21,8 @@ export interface Segment {
 export interface BookDocument {
   chapters: Chapter[];
   // Separate entry point: old providers must never ignore a requested boundary.
+  chaptersThrough?(through: ReadBoundary): Promise<Chapter[]>;
+  readThrough?(chapterId: string, through: ReadBoundary): Promise<Segment[]>;
   searchPrefix?(
     request: TextSearchRequest,
     through: ReadBoundary,

@@ -98,6 +98,9 @@ export function BookContentProvider({ children }: { children: ReactNode }) {
       return {
         chapters: (await request({})) as Chapter[],
         read: (chapterId) => request({ chapterId }) as Promise<Segment[]>,
+        chaptersThrough: (readThrough) => request({ readThrough }) as Promise<Chapter[]>,
+        readThrough: (chapterId, readThrough) =>
+          request({ chapterId, readThrough }) as Promise<Segment[]>,
         searchPrefix: (search, readThrough, signal) =>
           request({ search, readThrough }, signal) as Promise<TextSearchPage>,
         search: (search, signal) => request({ search }, signal) as Promise<TextSearchPage>,

@@ -179,7 +179,8 @@ describe("spoiler-protected search", () => {
           endContainer,
           endOffset: 2,
           toString: () => "白鹭",
-          comparePoint: (node: Node) => (node === endContainer ? 0 : -1),
+          comparePoint: (node: Node) =>
+            node === endContainer ? 0 : node === doc.getElementById("later") ? 1 : -1,
         } as unknown as Range;
       },
     });
@@ -199,6 +200,22 @@ describe("spoiler-protected search", () => {
     return { doc, through, later, sections };
   }
   const request = { query: "白鹭", exact: true, offset: 0 };
+  it("scopes titles, guessed IDs and original chapter text at the same verified boundary", async () => {
+    const { doc, through, later } = prefixDocument();
+    const toc = await doc.chaptersThrough?.(through);
+    expect(toc?.map((c) => c.title)).toEqual(["Earlier", "Here"]);
+    expect(await doc.readThrough?.("ch_1", through)).toMatchObject([{ text: "白鹭从湖面飞过" }]);
+    expect(await doc.readThrough?.("ch_2", through)).toMatchObject([
+      { text: "白鹭飞回" },
+      { text: "白鹭" },
+    ]);
+    for (const id of ["ch_3", "ch_4", "fake"])
+      await expect(doc.readThrough?.(id, through)).rejects.toThrow("CHAPTER_NOT_FOUND");
+    const wrong = { ...through, visibleText: "other" };
+    await expect(doc.chaptersThrough?.(wrong)).rejects.toThrow("UNVERIFIED_POSITION");
+    await expect(doc.readThrough?.("ch_2", wrong)).rejects.toThrow("UNVERIFIED_POSITION");
+    expect(later.createDocument).not.toHaveBeenCalled();
+  });
   it("clips the current text node before matching, counting, citing or paging", async () => {
     const { doc, through, later } = prefixDocument();
     const page = await doc.searchPrefix?.(request, through);

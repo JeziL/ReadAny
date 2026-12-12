@@ -8,6 +8,14 @@ import {
 } from "../tool-call-state";
 
 describe("tool call state helpers", () => {
+  it("labels a scoped page as read portion only", () => {
+    const part = createToolCallPart("read_chapter", { chapterId: "current" });
+    applyToolResultToParts([part], part.name, {
+      title: "VI",
+      coverage: { scope: "chapter_prefix", complete: false },
+    });
+    expect(getChapterReadLabel(part)).toEqual({ key: "toolLabels.chapterPrefix", title: "VI" });
+  });
   it.each([true, false])("reports chapter coverage when complete is %s", (complete) => {
     const part = createToolCallPart("read_chapter", { chapterId: "current" });
     expect(getChapterReadLabel(part)).toBeUndefined();

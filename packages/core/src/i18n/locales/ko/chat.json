@@ -86,6 +86,7 @@
     "manageBookTags": "도서 태그 관리",
     "updateBookMetadata": "도서 정보 업데이트",
     "chapterComplete": "장 전체 읽음 · {{title}}",
+    "chapterPrefix": "읽은 범위만 · {{title}}",
     "chapterPartial": "장 일부 읽음 · {{title}}",
     "ragSearch": "책 내용 검색 중",
     "ragToc": "챕터 목록 가져오는 중",

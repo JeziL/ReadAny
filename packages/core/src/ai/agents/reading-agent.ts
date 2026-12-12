@@ -163,9 +163,8 @@ function buildZodSchema(
     }
 
     if (!param.required) {
-      fieldSchema = param.nullable
-        ? fieldSchema.nullish().describe(param.description)
-        : fieldSchema.optional();
+      // Some providers serialize every omitted optional field as null.
+      fieldSchema = fieldSchema.nullish().describe(param.description);
     }
 
     shape[key] = fieldSchema;
@@ -467,10 +466,7 @@ export async function* streamReadingAgent(
         func: async (input) => {
           const toolInput = normalizeToolInput(tool.parameters, input as Record<string, unknown>);
           const { reasoning: _reasoning, ...changes } = toolInput;
-          const progressKey = buildToolCacheKey(
-            tool.name,
-            tool.waitsForConfirmation ? changes : toolInput,
-          );
+          const progressKey = buildToolCacheKey(tool.name, changes);
           const previousExecutions = toolExecutionCounts.get(progressKey) ?? 0;
           if (previousExecutions >= REPEATED_TOOL_CALL_LIMIT) {
             return JSON.stringify(

@@ -89,6 +89,7 @@
     "manageBookTags": "管理书籍标签",
     "updateBookMetadata": "更新书籍信息",
     "chapterComplete": "已读完整章 · {{title}}",
+    "chapterPrefix": "仅限已读范围 · {{title}}",
     "chapterPartial": "已读部分内容 · {{title}}",
     "ragSearch": "搜索书籍内容",
     "ragToc": "获取章节列表",

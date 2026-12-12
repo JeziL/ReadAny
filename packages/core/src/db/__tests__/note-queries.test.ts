@@ -140,6 +140,16 @@ describe("note-queries", () => {
   });
 
   describe("getAllNotes", () => {
+    it("filters before limiting results and never widens an empty book filter", async () => {
+      mockSelect.mockResolvedValue([]);
+      expect(await getAllNotes(21, { bookIds: [] })).toEqual([]);
+      expect(mockSelect).not.toHaveBeenCalled();
+      await getAllNotes(21, { bookIds: ["b1", "b2"] });
+      expect(mockSelect).toHaveBeenCalledWith(
+        "SELECT * FROM notes WHERE book_id IN (?,?) ORDER BY created_at DESC LIMIT ?",
+        ["b1", "b2", 21],
+      );
+    });
     it("respects limit parameter", async () => {
       mockSelect.mockResolvedValue([]);
 

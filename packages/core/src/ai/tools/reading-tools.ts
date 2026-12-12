@@ -105,6 +105,30 @@ export function createReadingTools(options: Options): ToolDefinition[] {
     });
     return document;
   }
+  // Search can still recover earlier sections if the current page cannot
+  // be verified. Other reads require a separate, verified document view.
+  let scoped: Promise<BookDocument> | undefined;
+  async function openForReading() {
+    if (!spoilerFree) return open();
+    if (!through) throw new ContentError("NO_CURRENT_LOCATION");
+    const doc = await open();
+    const { chaptersThrough, readThrough } = doc;
+    if (!chaptersThrough || !readThrough) throw new ContentError("PREFIX_READ_UNAVAILABLE");
+    scoped ??= chaptersThrough(through)
+      .then((chapters) => ({
+        chapters,
+        async read(id: string) {
+          if (!chapters.some((chapter) => chapter.id === id))
+            throw new ContentError("CHAPTER_NOT_FOUND");
+          return readThrough(id, through);
+        },
+      }))
+      .catch((error) => {
+        scoped = undefined;
+        throw error;
+      });
+    return scoped;
+  }
   const reads = new Map<string, Promise<Segment[]>>();
   async function read(doc: BookDocument, key: string) {
     checkSignal();
@@ -152,17 +176,17 @@ export function createReadingTools(options: Options): ToolDefinition[] {
   }
   const cursor = {
     type: "string" as const,
-    nullable: true,
     description: "Opaque nextCursor from the preceding page of this request.",
   };
   const tools: ToolDefinition[] = [
     {
       name: "get_toc",
-      description:
-        "List chapter IDs, titles and parent headings in reading order. Optional title substring filter.",
+      description: spoilerFree
+        ? "List only chapter IDs and headings reached through the visible page. Optional title substring filter."
+        : "List chapter IDs, titles and parent headings in reading order. Optional title substring filter.",
       parameters: { query: { type: "string", description: "Part of a chapter title" }, cursor },
       async execute(args) {
-        const doc = await open();
+        const doc = await openForReading();
         const query = String(args.query ?? "")
           .trim()
           .toLowerCase();
@@ -183,8 +207,9 @@ export function createReadingTools(options: Options): ToolDefinition[] {
     },
     {
       name: "read_chapter",
-      description:
-        "Read original chapter text. 'current' means the chapter at send time. A partial result includes nextCursor for continuing the same chapter.",
+      description: spoilerFree
+        ? "Read an earlier chapter or 'current' through the visible page. chapter_prefix covers only the part read. Continue with coverage.nextCursor when present."
+        : "Read original chapter text. 'current' means the chapter at send time. A partial result includes nextCursor for continuing the same chapter.",
       parameters: {
         chapterId: {
           type: "string",
@@ -197,7 +222,7 @@ export function createReadingTools(options: Options): ToolDefinition[] {
       async execute(args) {
         if (args.chapterId === "current" && (!snapshot || snapshot.currentChapter.index < 0))
           throw new ContentError("NO_CURRENT_LOCATION");
-        const doc = await open();
+        const doc = await openForReading();
         const chapter =
           args.chapterId === "current"
             ? resolveCurrentChapter(doc.chapters, snapshot?.currentChapter)
@@ -227,14 +252,15 @@ export function createReadingTools(options: Options): ToolDefinition[] {
           offset = 0;
         }
         const complete = index === raw.length;
+        const limited = through && (chapter.clipped ?? chapter.end >= through.sectionIndex);
         return {
           status: "ok",
           chapterId: key,
           title: chapter.title,
           segments,
           coverage: {
-            scope: "chapter",
-            complete,
+            scope: limited ? "chapter_prefix" : "chapter",
+            complete: complete && !limited,
             nextCursor: complete ? undefined : save(key, index, offset),
           },
         };
@@ -242,8 +268,9 @@ export function createReadingTools(options: Options): ToolDefinition[] {
     },
     {
       name: "read_passage",
-      description:
-        "Read paragraphs around the visible excerpt, selection or a source from this turn. Limited to the same chapter. Some indexed hits have no original paragraph mapping.",
+      description: spoilerFree
+        ? "Read paragraphs around the current page, selection or a sourceId in this turn, within the same chapter and never past the visible page."
+        : "Read paragraphs around the visible excerpt, selection or a source from this turn. Limited to the same chapter. Some indexed hits have no original paragraph mapping.",
       parameters: {
         anchor: {
           type: "string",
@@ -264,7 +291,7 @@ export function createReadingTools(options: Options): ToolDefinition[] {
               ? { text: snapshot.surroundingText, cfi: snapshot.currentPosition?.cfi }
               : null);
         if (!location && !excerpt?.text) throw new ContentError("ANCHOR_UNAVAILABLE");
-        const doc = await open();
+        const doc = await openForReading();
         const chapter =
           location?.chapter ?? resolveCurrentChapter(doc.chapters, snapshot?.currentChapter);
         const raw = await read(doc, chapter.id);
@@ -301,7 +328,7 @@ export function createReadingTools(options: Options): ToolDefinition[] {
         : "Search the whole book. totalMatches counts matching paragraphs, not occurrences. Results are paged in reading order. lastMatch previews the end of the matches. related is a separate ranked index sample. Only coverage.complete proves all text sections were scanned. Set exact for a literal phrase without related results.",
       parameters: {
         query: { type: "string", description: "Text or topic to find", required: true },
-        exact: { type: "boolean", nullable: true, description: "Literal phrase in reading order" },
+        exact: { type: "boolean", description: "Literal phrase in reading order" },
         cursor,
       },
       async execute(args) {
@@ -371,8 +398,8 @@ export function createReadingTools(options: Options): ToolDefinition[] {
       },
     },
   ];
-  const allowed = spoilerFree ? tools.filter((tool) => tool.name === "search_book") : tools;
-  return allowed.map((tool) => ({
+  if (spoilerFree && options.book && options.book.format !== "epub") return [];
+  return tools.map((tool) => ({
     ...tool,
     async execute(args) {
       try {

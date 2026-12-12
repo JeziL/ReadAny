@@ -40,7 +40,15 @@ export async function getNotes(bookId: string): Promise<Note[]> {
 }
 
 /** Get all notes across all books (for general chat without bookId) */
-export async function getAllNotes(limit = 50): Promise<Note[]> {
+export async function getAllNotes(
+  limit = 50,
+  filters: { bookIds?: string[] } = {},
+): Promise<Note[]> {
+  const { bookIds } = filters;
+  if (bookIds?.length === 0) return [];
+  const conditions: string[] = [];
+  if (bookIds) conditions.push(`book_id IN (${bookIds.map(() => "?").join(",")})`);
+  const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
   const database = await getDB();
   const rows = await database.select<{
     id: string;
@@ -53,7 +61,7 @@ export async function getAllNotes(limit = 50): Promise<Note[]> {
     tags: string;
     created_at: number;
     updated_at: number;
-  }>("SELECT * FROM notes ORDER BY created_at DESC LIMIT ?", [limit]);
+  }>(`SELECT * FROM notes${where} ORDER BY created_at DESC LIMIT ?`, [...(bookIds ?? []), limit]);
   return rows.map((r) => ({
     id: r.id,
     bookId: r.book_id,

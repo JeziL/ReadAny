@@ -38,7 +38,16 @@ export async function getHighlights(bookId: string): Promise<Highlight[]> {
 }
 
 /** Get all highlights across all books (for general chat without bookId) */
-export async function getAllHighlights(limit = 50): Promise<Highlight[]> {
+export async function getAllHighlights(
+  limit = 50,
+  filters: { bookIds?: string[]; withNotes?: boolean } = {},
+): Promise<Highlight[]> {
+  const { bookIds } = filters;
+  if (bookIds?.length === 0) return [];
+  const conditions: string[] = [];
+  if (bookIds) conditions.push(`book_id IN (${bookIds.map(() => "?").join(",")})`);
+  if (filters.withNotes) conditions.push("note IS NOT NULL AND note <> ''");
+  const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
   const database = await getDB();
   const rows = await database.select<{
     id: string;
@@ -50,7 +59,10 @@ export async function getAllHighlights(limit = 50): Promise<Highlight[]> {
     chapter_title: string | null;
     created_at: number;
     updated_at: number;
-  }>("SELECT * FROM highlights ORDER BY created_at DESC LIMIT ?", [limit]);
+  }>(`SELECT * FROM highlights${where} ORDER BY created_at DESC LIMIT ?`, [
+    ...(bookIds ?? []),
+    limit,
+  ]);
   return rows.map((r) => ({
     id: r.id,
     bookId: r.book_id,

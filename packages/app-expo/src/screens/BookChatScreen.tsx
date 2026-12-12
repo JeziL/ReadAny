@@ -245,6 +245,7 @@ export function BookChatScreen({ route, navigation }: Props) {
     [activeCurrentMessage, isStreaming, messagesV2],
   );
 
+  const [protectReading, setProtectReading] = useState(false);
   const handleSend = useCallback(
     async (text: string, deepThinking: boolean, spoilerFree: boolean, quotes?: AttachedQuote[]) => {
       const snapshot = getReadingContextSnapshot(bookId);
@@ -578,7 +579,7 @@ export function BookChatScreen({ route, navigation }: Props) {
                         <TouchableOpacity
                           key={text}
                           style={s.suggestionCard}
-                          onPress={() => handleSend(text, false, false)}
+                          onPress={() => handleSend(text, false, protectReading)}
                           activeOpacity={0.7}
                         >
                           <Text style={s.suggestionText}>{text}</Text>
@@ -590,6 +591,8 @@ export function BookChatScreen({ route, navigation }: Props) {
               )}
             </View>
             <ChatInput
+              spoilerFree={protectReading}
+              onSpoilerFreeChange={setProtectReading}
               onSend={handleSend}
               onStop={stopStream}
               isStreaming={isStreaming}

@@ -16,6 +16,4 @@ export interface ToolParameter {
   type: "string" | "number" | "boolean";
   description: string;
   required?: boolean;
-  /** Accept null as omission for optional arguments on compatible endpoints. */
-  nullable?: boolean;
 }

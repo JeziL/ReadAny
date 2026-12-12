@@ -52,11 +52,22 @@ function getGeneralTools(options: ToolOptions): ToolDefinition[] {
     createSearchAllHighlightsTool(),
     createSearchAllNotesTool(),
     createReadingStatsTool(),
-    createGetSkillsTool(),
+    createGetSkillsTool(options.enabledSkills),
     createMindmapTool(),
     createClassifyBooksTool(),
   ];
-  if (!options.confirmChange) return readOnly;
+  if (!options.confirmChange) {
+    const groups = createManageBookGroupsTool();
+    return [
+      ...readOnly,
+      {
+        name: "listBookGroups",
+        description: "List library groups, IDs and book counts. Read only.",
+        parameters: {},
+        execute: () => groups.execute({ action: "list" }),
+      },
+    ];
+  }
   return [
     ...readOnly,
     protect(createTagBooksTool()),
@@ -80,23 +91,50 @@ export interface ToolOptions {
 
 /** Capabilities are a function of application state. No user message enters registration. */
 export function getAvailableTools(options: ToolOptions): ToolDefinition[] {
-  const { bookId, enabledSkills } = options;
-  if (!bookId) {
-    const general = getGeneralTools(options);
-    const reserved = new Set(general.map((t) => t.name));
-    return [
-      ...general,
-      ...enabledSkills
-        .filter((s) => s.enabled && !s.builtIn && !reserved.has(s.id))
-        .map(skillToTool),
-    ];
+  const { enabledSkills } = options;
+  const bookId = options.bookId || options.book?.id;
+  const tools = bookId
+    ? [
+        ...createReadingTools({
+          ...options,
+          bookId,
+          sources: options.sources ?? new ReadingSources(),
+        }),
+        ...(options.spoilerFree ? [] : [createGetAnnotationsTool(bookId)]),
+        createMindmapTool(),
+        createGetSkillsTool(options.enabledSkills),
+      ]
+    : getGeneralTools(options);
+  // Custom skills return instructions only. They must not shadow any native
+  // capability (including one withheld in this particular conversation).
+  const reserved = new Set([
+    ...tools.map((t) => t.name),
+    "get_toc",
+    "read_chapter",
+    "read_passage",
+    "search_book",
+    "getAnnotations",
+    "listBookGroups",
+    "listBooks",
+    "searchAllHighlights",
+    "searchAllNotes",
+    "getReadingStats",
+    "classifyBooks",
+    "tagBooks",
+    "manageBookTags",
+    "updateBookMetadata",
+    "manageBookGroups",
+  ]);
+  for (const skill of enabledSkills) {
+    if (
+      !skill.enabled ||
+      skill.builtIn ||
+      reserved.has(skill.id) ||
+      !/^[A-Za-z0-9_-]{1,64}$/.test(skill.id)
+    )
+      continue;
+    reserved.add(skill.id);
+    tools.push(skillToTool(skill));
   }
-  const tools = [createMindmapTool(), createGetSkillsTool()];
-  const reading = createReadingTools({
-    ...options,
-    bookId,
-    sources: options.sources ?? new ReadingSources(),
-  });
-  if (!options.spoilerFree) reading.push(createGetAnnotationsTool(bookId));
-  return [...reading, ...tools];
+  return tools;
 }

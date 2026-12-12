@@ -86,6 +86,7 @@
     "manageBookTags": "本のタグを管理",
     "updateBookMetadata": "書籍情報を更新",
     "chapterComplete": "章全体を取得 · {{title}}",
+    "chapterPrefix": "既読部分のみ · {{title}}",
     "chapterPartial": "章の一部を取得 · {{title}}",
     "ragSearch": "書籍内容を検索中",
     "ragToc": "章リストを取得中",

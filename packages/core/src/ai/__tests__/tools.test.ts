@@ -50,7 +50,6 @@ import {
   getBook,
   getBooks,
   getChunks,
-  getSkills as getDbSkills,
   getGroups,
   getHighlights,
   getNotes,
@@ -164,9 +163,26 @@ describe("getAvailableTools", () => {
       spoilerFree: true,
       confirmChange: async () => true,
     });
-    expect(tools.map((tool) => tool.name)).toEqual(["search_book", "mindmap", "getSkills"]);
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "get_toc",
+      "read_chapter",
+      "read_passage",
+      "search_book",
+      "mindmap",
+      "getSkills",
+    ]);
   });
 
+  it("does not offer unbounded readers on unsupported protected formats or grant library access for a supplied book", () => {
+    const tools = getAvailableTools({
+      book: makeBook({ format: "pdf" }) as any,
+      spoilerFree: true,
+      isVectorized: true,
+      enabledSkills: [],
+      confirmChange: async () => true,
+    });
+    expect(tools.map((t) => t.name)).toEqual(["mindmap", "getSkills"]);
+  });
   it("binds one read-only tool set to a book independently of the index", () => {
     const names = (isVectorized: boolean) =>
       getAvailableTools({ bookId: "book-1", isVectorized, enabledSkills: [] }).map(
@@ -204,6 +220,16 @@ describe("getAvailableTools", () => {
     expect(deleteGroup).not.toHaveBeenCalled();
   });
 
+  it("keeps group listing available with no confirmation UI without accepting writes", async () => {
+    vi.mocked(getBooks).mockResolvedValue([]);
+    vi.mocked(getGroups).mockResolvedValue([]);
+    const tools = getAvailableTools({ isVectorized: false, enabledSkills: [] });
+    expect(
+      await findTool(tools, "listBookGroups").execute({ action: "delete", groupId: "g" }),
+    ).toMatchObject({ groups: [] });
+    expect(deleteGroup).not.toHaveBeenCalled();
+  });
+
   it("should include custom skill tools", () => {
     const skill = {
       id: "custom-skill",
@@ -223,7 +249,25 @@ describe("getAvailableTools", () => {
     expect(skillTool).toBeDefined();
     expect(skillTool.description).toContain("My Skill");
     expect(skillTool.parameters).toHaveProperty("input");
-    expect(skillTool.parameters).toHaveProperty("reasoning");
+    expect(skillTool.parameters.reasoning.required).toBeFalsy();
+    const bookTools = getAvailableTools({
+      bookId: "book",
+      isVectorized: false,
+      spoilerFree: true,
+      enabledSkills: [
+        skill,
+        skill,
+        { ...skill, id: "getAnnotations" },
+        { ...skill, id: "tagBooks" },
+        { ...skill, id: "search_book" },
+        { ...skill, id: "disabled", enabled: false },
+      ],
+    });
+    expect(bookTools.filter((t) => t.name === skill.id)).toHaveLength(1);
+    expect(bookTools.filter((t) => t.name === "search_book")).toHaveLength(1);
+    expect(bookTools.some((t) => ["getAnnotations", "tagBooks", "disabled"].includes(t.name))).toBe(
+      false,
+    );
   });
 });
 
@@ -294,6 +338,11 @@ describe("listBooks tool", () => {
 
     expect(result.showing).toBe(5);
     expect(result.total).toBe(30);
+    expect(result.nextOffset).toBe(5);
+    expect(await tool.execute({ limit: 5, offset: 25 })).toMatchObject({
+      showing: 5,
+      nextOffset: undefined,
+    });
   });
 });
 
@@ -858,6 +907,24 @@ describe("fallback content tools", () => {
 // getAnnotations tool
 // ============================================
 describe("getAnnotations tool", () => {
+  it("filters before paging and exposes entries after the first twenty", async () => {
+    vi.mocked(getNotes).mockResolvedValue(
+      Array.from({ length: 45 }, (_, i) => ({
+        title: "Note",
+        content: (i % 2 ? "odd" : "even") + i,
+      })) as any,
+    );
+    const tool = findTool(
+      getAvailableTools({ bookId: "a", isVectorized: false, enabledSkills: [] }),
+      "getAnnotations",
+    );
+    const args = { type: "notes", query: "odd" };
+    expect(await tool.execute(args)).toMatchObject({ nextOffset: 20, complete: false });
+    expect(await tool.execute({ ...args, offset: 20 })).toMatchObject({
+      complete: true,
+      notes: [{ content: "odd41" }, { content: "odd43" }],
+    });
+  });
   beforeEach(() => vi.clearAllMocks());
 
   it("should return highlights and notes", async () => {
@@ -1573,9 +1640,12 @@ describe("getSkills tool", () => {
         builtIn: true,
       },
     ] as any);
-    vi.mocked(getDbSkills).mockResolvedValue([]);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: getBuiltinSkills(),
+    });
     const tool = findTool(tools, "getSkills");
     const result = (await tool.execute({ reasoning: "test", task: "思维导图" })) as any;
 
@@ -1596,9 +1666,12 @@ describe("getSkills tool", () => {
         builtIn: true,
       },
     ] as any);
-    vi.mocked(getDbSkills).mockResolvedValue([]);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: getBuiltinSkills(),
+    });
     const tool = findTool(tools, "getSkills");
     const result = (await tool.execute({ reasoning: "test", task: "nonexistent" })) as any;
 
@@ -1612,6 +1685,30 @@ describe("getSkills tool", () => {
 // ============================================
 describe("searchAllNotes tool", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it("continues a merged page without reporting the page size as a library total", async () => {
+    vi.mocked(getBooks).mockResolvedValue([]);
+    vi.mocked(getAllNotes).mockResolvedValue([
+      { title: "new", createdAt: 3 },
+      { title: "old", createdAt: 1 },
+    ] as any);
+    vi.mocked(getAllHighlights).mockResolvedValue([
+      { text: "mid", note: "note", createdAt: 2 },
+    ] as any);
+    const tool = findTool(
+      getAvailableTools({ isVectorized: false, enabledSkills: [] }),
+      "searchAllNotes",
+    );
+    expect(await tool.execute({ limit: 2 })).toMatchObject({
+      nextOffset: 2,
+      total: undefined,
+      notes: [{ title: "new" }, { title: "mid" }],
+    });
+    expect(await tool.execute({ limit: 2, offset: 2 })).toMatchObject({
+      total: 3,
+      notes: [{ title: "old" }],
+    });
+  });
 
   it("should combine notes and highlight notes", async () => {
     vi.mocked(getAllNotes).mockResolvedValue([
@@ -1662,6 +1759,8 @@ describe("searchAllNotes tool", () => {
 
     expect(result.total).toBe(1);
     expect(result.notes[0].bookTitle).toBe("Python Cookbook");
+    expect(getAllNotes).toHaveBeenCalledWith(21, { bookIds: ["b2"] });
+    expect(getAllHighlights).toHaveBeenCalledWith(21, { bookIds: ["b2"], withNotes: true });
   });
 });
 

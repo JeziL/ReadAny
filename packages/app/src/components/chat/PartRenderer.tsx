@@ -195,6 +195,7 @@ function ReasoningPartView({ part }: { part: ReasoningPart }) {
 
 const TOOL_LABEL_KEYS: Record<string, string> = {
   tagBooks: "toolLabels.tagBooks",
+  listBookGroups: "toolLabels.manageBookGroups",
   manageBookGroups: "toolLabels.manageBookGroups",
   manageBookTags: "toolLabels.manageBookTags",
   updateBookMetadata: "toolLabels.updateBookMetadata",
@@ -293,11 +294,7 @@ function ToolCallPartView({ part }: { part: ToolCallPart }) {
             <div
               className={cn(
                 "flex h-auto w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 hover:bg-muted/50",
-                hasNotice
-                  ? "hover:bg-amber-500/10"
-                  : hasError
-                    ? "hover:bg-destructive/10"
-                    : "",
+                hasNotice ? "hover:bg-amber-500/10" : hasError ? "hover:bg-destructive/10" : "",
               )}
             >
               <div className="flex flex-1 items-center gap-2 overflow-hidden">

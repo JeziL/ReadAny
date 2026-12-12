@@ -196,6 +196,19 @@ function buildMetadataToolUpdate(
   return { updates: update, changedFields, ignoredFields };
 }
 
+const offsetParameter = {
+  type: "number" as const,
+  description: "Use the previous nextOffset with the same filters to continue (default 0).",
+};
+
+function pageBounds(args: Record<string, unknown>) {
+  const limit = Number.isSafeInteger(args.limit)
+    ? Math.min(100, Math.max(1, Number(args.limit)))
+    : 20;
+  const offset = Number.isSafeInteger(args.offset) ? Math.max(0, Number(args.offset)) : 0;
+  return { offset, end: offset + limit };
+}
+
 /** List all books in the user's library */
 export function createListBooksTool(): ToolDefinition {
   return {
@@ -206,7 +219,6 @@ export function createListBooksTool(): ToolDefinition {
       reasoning: {
         type: "string",
         description: "Brief explanation of why you are calling this tool",
-        required: true,
       },
       search: {
         type: "string",
@@ -217,13 +229,14 @@ export function createListBooksTool(): ToolDefinition {
         description:
           "Filter by reading status: 'unread' (0%), 'reading' (1-99%), or 'completed' (100%)",
       },
+      offset: offsetParameter,
       limit: {
         type: "number",
-        description: "Maximum number of books to return (default: 20)",
+        description: "Maximum number of books to return (default 20, maximum 100)",
       },
     },
     execute: async (args) => {
-      const limit = (args.limit as number) || 20;
+      const { offset, end } = pageBounds(args);
       const searchTerm = (args.search as string)?.toLowerCase();
       const status = args.status as string | undefined;
       let books = await getBooks();
@@ -246,7 +259,7 @@ export function createListBooksTool(): ToolDefinition {
         books = books.filter((b) => b.progress >= 1);
       }
 
-      const result = books.slice(0, limit).map((b) => ({
+      const result = books.slice(offset, end).map((b) => ({
         id: b.id,
         title: b.meta.title,
         author: b.meta.author,
@@ -256,7 +269,12 @@ export function createListBooksTool(): ToolDefinition {
         addedAt: b.addedAt,
         lastOpenedAt: b.lastOpenedAt,
       }));
-      return { total: books.length, showing: result.length, books: result };
+      return {
+        total: books.length,
+        showing: result.length,
+        nextOffset: books.length > end ? end : undefined,
+        books: result,
+      };
     },
   };
 }
@@ -271,22 +289,22 @@ export function createSearchAllHighlightsTool(): ToolDefinition {
       reasoning: {
         type: "string",
         description: "Brief explanation of why you are calling this tool",
-        required: true,
       },
       days: {
         type: "number",
         description:
           "Only return highlights from the last N days (e.g. 7=last week, 30=last month)",
       },
+      offset: offsetParameter,
       limit: {
         type: "number",
-        description: "Maximum number of highlights to return (default: 20)",
+        description: "Maximum number of highlights to return (default 20, maximum 100)",
       },
     },
     execute: async (args) => {
-      const limit = (args.limit as number) || 20;
+      const { offset, end } = pageBounds(args);
       const days = args.days as number | undefined;
-      let highlights = await getAllHighlights(limit * 2); // fetch extra for filtering
+      let highlights = await getAllHighlights(end + 1);
       const books = await getBooks();
       const bookMap = new Map(books.map((b) => [b.id, b.meta.title]));
 
@@ -296,10 +314,14 @@ export function createSearchAllHighlightsTool(): ToolDefinition {
         highlights = highlights.filter((h) => h.createdAt >= cutoff);
       }
 
-      highlights = highlights.slice(0, limit);
+      const nextOffset = highlights.length > end ? end : undefined;
+      highlights = highlights.slice(offset, end);
 
       return {
-        total: highlights.length,
+        nextOffset,
+        showing: highlights.length,
+        total:
+          nextOffset || (!highlights.length && offset) ? undefined : offset + highlights.length,
         highlights: highlights.map((h) => ({
           text: h.text,
           note: h.note,
@@ -323,7 +345,6 @@ export function createSearchAllNotesTool(): ToolDefinition {
       reasoning: {
         type: "string",
         description: "Brief explanation of why you are calling this tool",
-        required: true,
       },
       days: {
         type: "number",
@@ -333,22 +354,30 @@ export function createSearchAllNotesTool(): ToolDefinition {
         type: "string",
         description: "Filter notes by book title (fuzzy match)",
       },
+      offset: offsetParameter,
       limit: {
         type: "number",
-        description: "Maximum number of notes to return (default: 20)",
+        description: "Maximum number of notes to return (default 20, maximum 100)",
       },
     },
     execute: async (args) => {
-      const limit = (args.limit as number) || 20;
+      const { offset, end } = pageBounds(args);
       const days = args.days as number | undefined;
       const bookTitleSearch = (args.bookTitle as string)?.toLowerCase();
 
-      const notes = await getAllNotes(limit * 2);
-      const highlightsWithNotes = await getAllHighlights(limit * 2);
-      const highlightNotes = highlightsWithNotes.filter((h) => h.note);
-
       const books = await getBooks();
       const bookMap = new Map(books.map((b) => [b.id, b.meta.title]));
+      const bookIds = bookTitleSearch
+        ? books
+            .filter((b) => b.meta.title?.toLowerCase().includes(bookTitleSearch))
+            .map((b) => b.id)
+        : undefined;
+      // Apply both filters before LIMIT. The most recent highlights may have
+      // no notes, or may all belong to unrelated books.
+      const [notes, highlightNotes] = await Promise.all([
+        getAllNotes(end + 1, { bookIds }),
+        getAllHighlights(end + 1, { bookIds, withNotes: true }),
+      ]);
 
       let allNotes = [
         ...notes.map((n) => ({
@@ -384,10 +413,13 @@ export function createSearchAllNotesTool(): ToolDefinition {
       }
 
       allNotes.sort((a, b) => b.createdAt - a.createdAt);
-      allNotes = allNotes.slice(0, limit);
+      const nextOffset = allNotes.length > end ? end : undefined;
+      allNotes = allNotes.slice(offset, end);
 
       return {
-        total: allNotes.length,
+        nextOffset,
+        showing: allNotes.length,
+        total: nextOffset || (!allNotes.length && offset) ? undefined : offset + allNotes.length,
         notes: allNotes.map((n) => ({
           type: n.type,
           title: n.title,
@@ -413,7 +445,6 @@ export function createReadingStatsTool(): ToolDefinition {
       reasoning: {
         type: "string",
         description: "Brief explanation of why you are calling this tool",
-        required: true,
       },
       days: {
         type: "number",
@@ -460,12 +491,11 @@ export function createClassifyBooksTool(): ToolDefinition {
   return {
     name: "classifyBooks",
     description:
-      "Get book metadata, table of contents, existing tags and text samples for classification. Omit bookId for uncategorized books.",
+      "Get book metadata and existing tags for classification. The optional heading and text samples come from the index and may be absent or incomplete. Omit bookId for uncategorized books.",
     parameters: {
       reasoning: {
         type: "string",
         description: "Brief explanation of why you are calling this tool",
-        required: true,
       },
       bookId: {
         type: "string",
@@ -569,7 +599,6 @@ export function createTagBooksTool(): ToolDefinition {
       reasoning: {
         type: "string",
         description: "Brief explanation of why you are calling this tool",
-        required: true,
       },
       assignments: {
         type: "string",
@@ -624,7 +653,6 @@ export function createUpdateBookMetadataTool(): ToolDefinition {
       reasoning: {
         type: "string",
         description: "Brief explanation of why you are updating this book metadata",
-        required: true,
       },
       bookId: {
         type: "string",
@@ -697,7 +725,6 @@ export function createManageBookGroupsTool(): ToolDefinition {
       reasoning: {
         type: "string",
         description: "Brief explanation of why you are managing groups",
-        required: true,
       },
       action: {
         type: "string",
@@ -817,7 +844,6 @@ export function createManageBookTagsTool(): ToolDefinition {
       reasoning: {
         type: "string",
         description: "Brief explanation of why you are calling this tool",
-        required: true,
       },
       action: {
         type: "string",

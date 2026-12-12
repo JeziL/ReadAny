@@ -1,13 +1,11 @@
 /**
  * Skill Tools — getSkills, skillToTool
  */
-import { getSkills as getDbSkills } from "../../db/database";
 import type { Skill } from "../../types";
-import { getBuiltinSkills } from "../skills/builtin-skills";
 import type { ToolDefinition, ToolParameter } from "./tool-types";
 
 /** Query available skills/SOPs */
-export function createGetSkillsTool(): ToolDefinition {
+export function createGetSkillsTool(enabledSkills: Skill[]): ToolDefinition {
   return {
     name: "getSkills",
     description:
@@ -16,41 +14,26 @@ export function createGetSkillsTool(): ToolDefinition {
       reasoning: {
         type: "string",
         description: "Brief explanation of why you are calling this tool",
-        required: true,
       },
       task: {
         type: "string",
-        description: "The task type or keyword to search for (e.g. '思维导图', '摘要', 'summary')",
-        required: true,
+        description:
+          "Omit to list enabled skills. Otherwise supply a skill ID, task or keyword (e.g. '思维导图', '摘要', 'summary')",
       },
     },
     execute: async (args) => {
-      const task = (args.task as string)?.toLowerCase() || "";
-
-      // Merge builtin and custom skills
-      const builtins = getBuiltinSkills();
-      let dbSkills: Skill[] = [];
-      try {
-        dbSkills = await getDbSkills();
-      } catch (err) {
-        console.warn("[AI] Failed to load skills from DB:", err);
-      }
-
-      const mergedBuiltins = builtins
-        .map((builtin) => {
-          const dbSkill = dbSkills.find((s) => s.id === builtin.id);
-          return dbSkill
-            ? {
-                ...builtin,
-                description: dbSkill.description,
-                enabled: dbSkill.enabled,
-                prompt: dbSkill.prompt,
-                updatedAt: dbSkill.updatedAt,
-              }
-            : builtin;
-        })
-        .filter((s) => s.enabled);
-      const allSkills = [...mergedBuiltins, ...dbSkills.filter((s) => !s.builtIn && s.enabled)];
+      const task = String(args.task ?? "")
+        .trim()
+        .toLowerCase();
+      const allSkills = enabledSkills.filter((skill) => skill.enabled);
+      if (!task)
+        return {
+          availableSkills: allSkills.map(({ id, name, description }) => ({
+            id,
+            name,
+            description,
+          })),
+        };
 
       // Fuzzy match by name or description
       const matched = allSkills.filter(
@@ -98,7 +81,6 @@ export function skillToTool(skill: Skill): ToolDefinition {
     reasoning: {
       type: "string",
       description: "Brief explanation of why you are calling this skill",
-      required: true,
     },
   };
   for (const param of skill.parameters) {

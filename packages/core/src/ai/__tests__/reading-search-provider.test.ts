@@ -33,7 +33,12 @@ function stream(deltas: Record<string, unknown>[], finish_reason: string) {
 
 // Intercept at the HTTP boundary so the real provider has to serialize tools,
 // parse fragmented function calls, and return the result to the model.
-async function runSearch(provider: string, args: Record<string, unknown>, spoilerFree = false) {
+async function runCall(
+  provider: string,
+  args: Record<string, unknown>,
+  spoilerFree = false,
+  name = "search_book",
+) {
   const calls: RequestBody[] = [];
   const read = vi.fn(async () => [{ text: "湖面白鹭", cfi: "epubcfi(/6/4)" }]);
   const searchPrefix = vi.fn(async () => ({
@@ -45,6 +50,8 @@ async function runSearch(provider: string, args: Record<string, unknown>, spoile
     chapters: [{ id: "six", title: "VI", start: 0, end: 0 }],
     read,
     searchPrefix,
+    chaptersThrough: async () => [{ id: "six", title: "VI", start: 0, end: 0 }],
+    readThrough: async () => [{ text: "当前页" }],
   }));
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     calls.push((await new Request(input, init).json()) as RequestBody);
@@ -60,7 +67,7 @@ async function runSearch(provider: string, args: Record<string, unknown>, spoile
                 index: 0,
                 id: "call_s",
                 type: "function",
-                function: { name: "search_book", arguments: "" },
+                function: { name, arguments: "" },
               },
             ],
           },
@@ -130,7 +137,7 @@ async function runSearch(provider: string, args: Record<string, unknown>, spoile
 it.each(["custom", "deepseek", "google"])(
   "advertises and executes book search through %s",
   async (provider) => {
-    const { calls, error, read, onToolCall, onToolResult, complete } = await runSearch(provider, {
+    const { calls, error, read, onToolCall, onToolResult, complete } = await runCall(provider, {
       query: "白鹭",
     });
     expect(error).not.toHaveBeenCalled();
@@ -153,7 +160,7 @@ it.each(["custom", "deepseek", "google"])(
   },
 );
 it("handles omitted optional fields serialized as null", async () => {
-  const { error, read, calls } = await runSearch("custom", {
+  const { error, read, calls } = await runCall("custom", {
     query: "白鹭",
     exact: null,
     cursor: null,
@@ -163,20 +170,25 @@ it("handles omitted optional fields serialized as null", async () => {
   expect(read).toHaveBeenCalledTimes(1);
 });
 it.each(["custom", "deepseek", "google"])(
-  "offers only prefix search and sends back scoped results through %s",
+  "offers prefix search and sends back scoped results through %s",
   async (provider) => {
-    const { calls, error, read, searchPrefix, onToolResult } = await runSearch(
+    const { calls, error, read, searchPrefix, onToolResult } = await runCall(
       provider,
       { query: "白鹭", exact: true },
       true,
     );
     expect(error).not.toHaveBeenCalled();
     expect(calls[0].tools.map((t) => t.function.name)).toEqual([
+      "get_toc",
+      "read_chapter",
+      "read_passage",
       "search_book",
       "mindmap",
       "getSkills",
     ]);
-    expect(calls[0].tools[0].function.description).toContain("earlier chapters");
+    expect(
+      calls[0].tools.find((t) => t.function.name === "search_book")?.function.description,
+    ).toContain("earlier chapters");
     expect(searchPrefix).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ query: "白鹭", exact: true }),
       { sectionIndex: 0, cfi: "epubcfi(/6/2!/4/2)", visibleText: "当前页" },
@@ -192,5 +204,22 @@ it.each(["custom", "deepseek", "google"])(
       }),
       "call_s",
     );
+  },
+);
+
+it.each([
+  ["get_toc", { query: null, cursor: null }, "six"],
+  ["read_chapter", { chapterId: "current", maxTokens: null, cursor: null }, "chapter_prefix"],
+  ["read_passage", { anchor: "current", before: null, after: null }, "当前页"],
+  ["getSkills", { task: null }, "availableSkills"],
+  ["mindmap", { title: "A", markdown: "# A" }, "markdown"],
+] as const)(
+  "executes %s without invented required arguments or unrestricted reads",
+  async (name, args, expected) => {
+    const { calls, error, read, onToolResult } = await runCall("custom", args, true, name);
+    expect(error).not.toHaveBeenCalled();
+    expect(calls[1]?.messages.find((m) => m.role === "tool")?.content).toContain(expected);
+    expect(onToolResult).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
   },
 );

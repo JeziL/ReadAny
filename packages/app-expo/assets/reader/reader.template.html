@@ -1317,7 +1317,9 @@
         }
         const doc = readingDocument.doc;
         const data = msg.readThrough
-          ? await doc.searchPrefix(search, msg.readThrough, controller.signal)
+          ? search ? await doc.searchPrefix(search, msg.readThrough, controller.signal)
+            : chapterId ? await doc.readThrough(chapterId, msg.readThrough)
+            : await doc.chaptersThrough(msg.readThrough)
           : search ? await doc.search(search, controller.signal)
           : chapterId ? await doc.read(chapterId) : doc.chapters;
         postToRN('bookContent', { requestId, data });

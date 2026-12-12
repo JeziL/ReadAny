@@ -300,6 +300,42 @@ describe("spoiler-free tool scope", () => {
     currentPosition: { cfi: "point", percentage: 20 },
     surroundingText: "visible",
   };
+  it("does not widen a scoped TOC, chapter or source expansion even when given future IDs", async () => {
+    const { run, open, read } = fixture(location, undefined, true, true);
+    const chapter = { id: "VI", title: "Earlier part", start: 6, end: 7, href: "six" };
+    const future = { id: "VII", title: "future secret", start: 7, end: 7 };
+    const chaptersThrough = vi.fn(async () => [chapter]);
+    const readThrough = vi.fn(async () => [
+      { text: "earlier", cfi: "epubcfi(/6/4)" },
+      { text: "visible" },
+    ]);
+    open.mockResolvedValue({ chapters: [chapter, future], read, chaptersThrough, readThrough });
+    await expect(run("get_toc", { query: "secret" })).resolves.toMatchObject({
+      total: 0,
+      items: [],
+    });
+    await expect(
+      run("read_chapter", { chapterId: "VII", spoilerFree: false }),
+    ).resolves.toMatchObject({ code: "CHAPTER_NOT_FOUND" });
+    const chapterResult = (await run("read_chapter", { chapterId: "current" })) as {
+      segments: { sourceId: string }[];
+    };
+    expect(chapterResult).toMatchObject({
+      coverage: { scope: "chapter_prefix", complete: false, nextCursor: undefined },
+    });
+    const passage = await run("read_passage", {
+      anchor: chapterResult.segments[0].sourceId,
+      after: 999,
+    });
+    expect(passage).toMatchObject({ segments: [{ text: "earlier" }, { text: "visible" }] });
+    expect(chaptersThrough).toHaveBeenCalledOnce();
+    expect(readThrough).toHaveBeenCalledExactlyOnceWith("VI", {
+      sectionIndex: 6,
+      cfi: "point",
+      visibleText: "visible",
+    });
+    expect(read).not.toHaveBeenCalled();
+  });
   it("ignores model-supplied bounds and never runs the whole-book index, even when paging", async () => {
     vi.mocked(search).mockClear();
     const { run, open, read } = fixture(location, undefined, true, true);
@@ -339,6 +375,10 @@ describe("spoiler-free tool scope", () => {
       expect(open).not.toHaveBeenCalled();
     }
     const { run, read } = fixture(location, undefined, true, true);
+    for (const name of ["get_toc", "read_chapter", "read_passage"])
+      await expect(run(name, { chapterId: "current", anchor: "current" })).resolves.toMatchObject({
+        code: "PREFIX_READ_UNAVAILABLE",
+      });
     await expect(run("search_book", { query: "name" })).resolves.toMatchObject({
       code: "PREFIX_SEARCH_UNAVAILABLE",
     });

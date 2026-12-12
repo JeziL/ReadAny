@@ -25,7 +25,12 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     );
     if (ctx.spoilerFree)
       sections.push(
-        "Spoiler protection is on. You can search the book from its beginning through the visible page with search_book. The visible excerpt alone cannot establish whether a person or event appeared earlier. Base claims on evidence in the allowed range. A match on the current page alone is not an earlier appearance. If coverage is partial, explain the limitation. Do not reveal or infer anything about later text.",
+        "Spoiler protection is on. Do not reveal or infer anything about later text. Base claims on evidence in the allowed range.",
+        (ctx.book && ctx.book.format !== "epub") ||
+          !snapshot?.currentPosition?.cfi ||
+          snapshot.currentChapter.index < 0
+          ? "A verified reading range is unavailable. Only supplied excerpts can be used. Explain gaps in coverage."
+          : "The directory, chapter, passage and search tools are limited to the visible page and earlier text. chapter_prefix is partial even after the last page of results. The visible excerpt alone cannot establish whether a person or event appeared earlier. A search_book match on the current page alone is not an earlier appearance. Explain any gaps in coverage.",
       );
     sections.push(
       JSON.stringify({

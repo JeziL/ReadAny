@@ -16,6 +16,8 @@ interface ChatInputProps {
     spoilerFree?: boolean,
     quotes?: AttachedQuote[],
   ) => void;
+  spoilerFree?: boolean;
+  onSpoilerFreeChange?: (value: boolean) => void;
   onStop?: () => void;
   isStreaming?: boolean;
   disabled?: boolean;
@@ -27,6 +29,8 @@ interface ChatInputProps {
 
 export function ChatInput({
   onSend,
+  spoilerFree = false,
+  onSpoilerFreeChange,
   onStop,
   isStreaming,
   disabled,
@@ -38,7 +42,6 @@ export function ChatInput({
   const { t } = useTranslation();
   const [value, setValue] = useState("");
   const [deepThinking, setDeepThinking] = useState(false);
-  const [spoilerFree, setSpoilerFree] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const resolvedPlaceholder = placeholder || t("chat.askPlaceholder");
@@ -75,10 +78,6 @@ export function ChatInput({
 
   const toggleDeepThinking = useCallback(() => {
     setDeepThinking((prev) => !prev);
-  }, []);
-
-  const toggleSpoilerFree = useCallback(() => {
-    setSpoilerFree((prev) => !prev);
   }, []);
 
   return (
@@ -153,10 +152,10 @@ export function ChatInput({
                 <span>{t("chat.deepThinking")}</span>
               </button>
             )}
-            {showDeepThinking && (
+            {onSpoilerFreeChange && (
               <button
                 type="button"
-                onClick={toggleSpoilerFree}
+                onClick={() => onSpoilerFreeChange(!spoilerFree)}
                 className={`flex items-center gap-1 rounded-full border px-2 py-1 text-xs transition-colors ${
                   spoilerFree
                     ? "border-primary/50 bg-primary/10 text-foreground"

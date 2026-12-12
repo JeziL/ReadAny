@@ -87,6 +87,7 @@
     "manageBookTags": "Manage book tags",
     "updateBookMetadata": "Update book metadata",
     "chapterComplete": "Full chapter read · {{title}}",
+    "chapterPrefix": "Read portion only · {{title}}",
     "chapterPartial": "Partial chapter read · {{title}}",
     "ragSearch": "Searching book content",
     "ragToc": "Getting chapter list",
