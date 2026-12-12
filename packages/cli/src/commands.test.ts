@@ -225,6 +225,11 @@ async function seedVectorLibrary(dataRoot: string): Promise<void> {
 
   const localDb = new Database(join(dataRoot, "readany_local.db"));
   localDb.exec(`
+    INSERT INTO vector_index_provenance (
+      book_id, model_kind, model_id, endpoint, dimensions, created_at
+    ) VALUES (
+      'vector-book', 'remote', 'test-embedding', 'http://localhost:1234/v1/embeddings', 3, 6000
+    );
     INSERT INTO chunks (
       id, book_id, chapter_index, chapter_title, content, token_count,
       start_cfi, end_cfi, segment_cfis, embedding, updated_at
