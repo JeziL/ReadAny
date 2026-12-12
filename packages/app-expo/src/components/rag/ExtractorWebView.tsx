@@ -1,4 +1,5 @@
-import { ContentError, type Chapter, type Segment } from "@readany/core/book-content";
+import { type Chapter, ContentError, type Segment } from "@readany/core/book-content";
+import type { TextSearchPage, TextSearchRequest } from "@readany/core/book-content/search";
 import type { ChapterData } from "@readany/core/rag";
 import { Asset } from "expo-asset";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -28,14 +29,17 @@ function isPDFMimeType(mimeType: string) {
   return mimeType.split(";")[0]?.trim().toLowerCase() === "application/pdf";
 }
 
+type ContentResult = Chapter[] | Segment[] | TextSearchPage;
+
 interface ContentRequest {
+  search?: TextSearchRequest;
   documentId: string;
   chapterId?: string;
   base64?: string;
 }
 
 export interface ExtractorRef {
-  readContent: (request: ContentRequest) => Promise<Chapter[] | Segment[]>;
+  readContent: (request: ContentRequest, signal?: AbortSignal) => Promise<ContentResult>;
   extractChapters: (base64BookData: string, mimeType?: string) => Promise<ChapterData[]>;
 }
 
@@ -56,7 +60,7 @@ export const ExtractorWebView = forwardRef<ExtractorRef>((_, ref) => {
     new Map<
       number,
       {
-        settle: (data: Chapter[] | Segment[], error?: string) => void;
+        settle: (data: ContentResult, error?: string) => void;
         send: () => void;
       }
     >(),
@@ -136,13 +140,19 @@ export const ExtractorWebView = forwardRef<ExtractorRef>((_, ref) => {
   }, [ready]);
 
   useImperativeHandle(ref, () => ({
-    readContent: (request) =>
-      new Promise<Chapter[] | Segment[]>((resolve, reject) => {
+    readContent: (request, signal) =>
+      new Promise<ContentResult>((resolve, reject) => {
         const requestId = ++nextRequest.current;
-        const timer = setTimeout(() => {
-          contentRequests.current.delete(requestId);
-          reject(new ContentError("TIMEOUT", true));
-        }, EXTRACTION_TIMEOUT_MS);
+        function cancel(code: string) {
+          if (request.search && ready) {
+            webViewRef.current?.injectJavaScript(
+              `window.postMessage(JSON.stringify({type:"cancelBookSearch",requestId:${requestId}}),"*"); true;`,
+            );
+          }
+          contentRequests.current.get(requestId)?.settle([], code);
+        }
+        const abort = () => cancel("CANCELLED");
+        const timer = setTimeout(() => cancel("TIMEOUT"), EXTRACTION_TIMEOUT_MS);
         const send = () => {
           const data = JSON.stringify({
             type: "readBookContent",
@@ -157,12 +167,15 @@ export const ExtractorWebView = forwardRef<ExtractorRef>((_, ref) => {
         contentRequests.current.set(requestId, {
           send,
           settle(data, error) {
+            signal?.removeEventListener("abort", abort);
             clearTimeout(timer);
             contentRequests.current.delete(requestId);
-            if (error) reject(new ContentError(error));
+            if (error) reject(new ContentError(error, error === "TIMEOUT"));
             else resolve(data);
           },
         });
+        if (signal?.aborted) return abort();
+        signal?.addEventListener("abort", abort);
         if (ready) send();
       }),
     extractChapters: (base64BookData: string, mimeType = "application/epub+zip") => {

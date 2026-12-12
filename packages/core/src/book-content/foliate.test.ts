@@ -100,3 +100,61 @@ describe("EPUB logical chapters", () => {
     await expect(doc.read(doc.chapters[1].id)).rejects.toThrow("NO_TEXT_LAYER");
   });
 });
+
+describe("EPUB full-text search", () => {
+  it("scans each spine item once even with nested ranges, missing anchors and front matter", async () => {
+    const sections = [
+      section("a", "<p>target front</p><p id='one'>target one</p><p id='two'>target two</p>"),
+      section("b", "<p>target tail</p>"),
+      section("c", "<p>target last</p>"),
+    ];
+    const doc = openFoliateDocument(
+      {
+        sections,
+        toc: [
+          {
+            href: "a#one",
+            label: "Volume",
+            subitems: [
+              { href: "a#one", label: "One" },
+              { href: "a#two", label: "Two" },
+            ],
+          },
+          { href: "b#missing", label: "Broken" },
+          { href: "c", label: "Last" },
+        ],
+      },
+      cfi,
+    );
+    const page = await doc.search?.({ query: "target", exact: true, offset: 0 });
+    expect(page?.counts).toEqual([3, 1, 1]);
+    expect(page?.results.map((r) => r.text)).toEqual([
+      "target front",
+      "target one",
+      "target two",
+      "target tail",
+      "target last",
+    ]);
+    expect(page?.results.map((r) => r.title)).toEqual([
+      "Section 1",
+      "One",
+      "Two",
+      "Section 2",
+      "Last",
+    ]);
+    for (const s of sections) expect(s.createDocument).toHaveBeenCalledTimes(1);
+  });
+  it("reaches the final spine without a TOC and reports unreadable sections", async () => {
+    const sections = Array.from({ length: 125 }, (_, i) =>
+      section(String(i), i === 124 ? "后记独有" : "其他"),
+    );
+    sections[12].createDocument.mockRejectedValueOnce(new Error("unreadable"));
+    const doc = openFoliateDocument({ sections }, cfi);
+    const page = await doc.search?.({ query: "后记独有", exact: true, offset: 0 });
+    expect(page?.results).toMatchObject([
+      { sectionIndex: 124, title: "Section 125", text: "后记独有" },
+    ]);
+    expect(page?.counts[12]).toBe(-1);
+    expect(page?.counts).toHaveLength(125);
+  });
+});

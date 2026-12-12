@@ -3,7 +3,7 @@
  * Renders individual parts of a message (text, reasoning, tool calls, citations)
  */
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { getChapterReadLabel } from "@readany/core/ai/tool-call-state";
+import { getBookSearchLabel, getChapterReadLabel } from "@readany/core/ai/tool-call-state";
 import type {
   AbortedPart,
   CitationPart,
@@ -256,11 +256,14 @@ function ToolCallPartView({ part }: { part: ToolCallPart }) {
   };
 
   const chapter = getChapterReadLabel(part);
-  const label = chapter
-    ? t(chapter.key, { title: chapter.title })
-    : TOOL_LABEL_KEYS[part.name]
-      ? t(TOOL_LABEL_KEYS[part.name])
-      : part.name;
+  const search = getBookSearchLabel(part);
+  const label = search
+    ? t(search.key, search.values)
+    : chapter
+      ? t(chapter.key, { title: chapter.title })
+      : TOOL_LABEL_KEYS[part.name]
+        ? t(TOOL_LABEL_KEYS[part.name])
+        : part.name;
   const queryText = part.args.query ? String(part.args.query) : "";
   const scopeText = part.args.scope ? String(part.args.scope) : "";
   const errorMessage =

@@ -85,3 +85,19 @@ export function getChapterReadLabel(part: ToolCallPart) {
     title: result.title,
   };
 }
+
+export function getBookSearchLabel(part: ToolCallPart) {
+  if (part.name !== "search_book" || part.status !== "completed") return;
+  const result = part.result as {
+    totalMatches?: number;
+    coverage?: { scope?: string; complete?: boolean; scanned?: number; total?: number };
+  } | null;
+  const progress = result?.coverage;
+  if (!progress) return;
+  if (progress.scope === "index") return { key: "toolLabels.searchIndexOnly", values: {} };
+  if (progress.scope !== "book" || typeof result?.totalMatches !== "number") return;
+  return {
+    key: progress.complete ? "toolLabels.searchFull" : "toolLabels.searchPartial",
+    values: { matches: result.totalMatches, scanned: progress.scanned, total: progress.total },
+  };
+}

@@ -341,6 +341,60 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
     }
   };
 
+  // ../core/src/book-content/search.ts
+  var PAGE_SIZE = 5;
+  async function scanText(request, size, visitSection, signal) {
+    const { query, exact, offset, counts: previous } = request;
+    if (!size) throw new ContentError("NO_TEXT_LAYER");
+    if (previous && previous.length !== size) throw new ContentError("STALE_CURSOR");
+    const terms = exact ? [query.toLowerCase()] : query.toLowerCase().split(/\s+/);
+    const results = [];
+    const counts = [];
+    let totalMatches = 0;
+    let sawText = false;
+    let lastMatch;
+    for (let index = 0; index < size; index++) {
+      if (signal?.aborted) throw new ContentError("CANCELLED");
+      if (previous && (previous[index] <= 0 || totalMatches + previous[index] <= offset || results.length === PAGE_SIZE)) {
+        counts.push(previous[index]);
+        totalMatches += Math.max(0, previous[index]);
+        continue;
+      }
+      let count = 0;
+      const page = [];
+      let last;
+      try {
+        await visitSection(index, (text, locate) => {
+          if (!text.trim()) return;
+          sawText = true;
+          const lower = text.toLowerCase();
+          const at = terms.map((term) => lower.indexOf(term)).find((n) => n >= 0);
+          if (at === void 0) return;
+          const ordinal = totalMatches + count++;
+          if (ordinal < offset) return;
+          const hit = () => ({ ...locate(), text: text.slice(Math.max(0, at - 220), at + 400) });
+          if (ordinal < offset + PAGE_SIZE) page.push(hit());
+          else if (!previous) last = hit;
+        });
+        if (signal?.aborted) throw new ContentError("CANCELLED");
+        if (last) lastMatch = last();
+      } catch (error) {
+        if (signal?.aborted || error instanceof ContentError && error.code === "CANCELLED")
+          throw new ContentError("CANCELLED");
+        if (previous) throw new ContentError("STALE_CURSOR");
+        counts.push(-1);
+        continue;
+      }
+      if (previous && count !== previous[index]) throw new ContentError("STALE_CURSOR");
+      counts.push(count);
+      results.push(...page);
+      totalMatches += count;
+    }
+    if (counts.every((n) => n < 0)) throw new ContentError("CONTENT_UNAVAILABLE");
+    if (!sawText && !previous) throw new ContentError("NO_TEXT_LAYER");
+    return { results, lastMatch, counts, totalMatches };
+  }
+
   // ../core/src/book-content/foliate.ts
   function decode(value) {
     try {
@@ -407,7 +461,7 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
     "br"
   ]);
   var ignored = /* @__PURE__ */ new Set(["script", "style", "noscript", "rt", "rp"]);
-  function readRange(doc, from, until, toCfi) {
+  function readRange(doc, from, until, toCfi, scan) {
     const body = doc.body ?? doc.getElementsByTagName("body")[0];
     if (!body) throw new ContentError("NO_TEXT_LAYER");
     const segments = [];
@@ -418,14 +472,17 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
     let text = "";
     function flush() {
       if (start && last && text.trim()) {
-        let cfi;
-        if (doc.createRange) {
+        const first = start;
+        const end = last;
+        const locate = () => {
+          if (!doc.createRange) return;
           const range = doc.createRange();
-          range.setStart(start, 0);
-          range.setEnd(last, last.length);
-          cfi = toCfi(range);
-        }
-        segments.push({ text: text.trim(), cfi });
+          range.setStart(first, 0);
+          range.setEnd(end, end.length);
+          return toCfi(range);
+        };
+        if (scan) scan.visit(text.trim(), scan.chapter, locate);
+        else segments.push({ text: text.trim(), cfi: locate() });
       }
       start = void 0;
       last = void 0;
@@ -433,6 +490,10 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
     }
     function walk(element) {
       const id = element.getAttribute("id") || element.getAttribute("name");
+      if (id && scan?.anchors.has(id)) {
+        flush();
+        scan.chapter = scan.anchors.get(id);
+      }
       if (until && id === until) {
         ended = true;
         return;
@@ -460,6 +521,14 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
   function openFoliateDocument(book, cfi) {
     const sections = book.sections ?? [];
     const entries = buildChapters(sections, book.toc ?? []);
+    function toCfi(section) {
+      return (range) => {
+        try {
+          if (section.cfi) return cfi.joinIndir(section.cfi, cfi.fromRange(range));
+        } catch {
+        }
+      };
+    }
     return {
       chapters: entries.map(({ id, title, href, path, start, end }) => ({
         id,
@@ -469,6 +538,54 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
         start,
         end
       })),
+      // The spine, not the TOC, owns the text. Parent ranges overlap children,
+      // and a missing navigation anchor must never discard a readable resource.
+      search(request, signal) {
+        const starts = /* @__PURE__ */ new Map();
+        for (const entry of entries) {
+          const group = starts.get(entry.start) ?? [];
+          group.push(entry);
+          starts.set(entry.start, group);
+        }
+        let current;
+        const locations = sections.map((_, index) => {
+          const anchors = /* @__PURE__ */ new Map();
+          const here = starts.get(index) ?? [];
+          for (const entry of here) {
+            if (entry.from.fragment) anchors.set(entry.from.fragment, entry);
+            else current = entry;
+          }
+          const location = { chapter: current, anchors };
+          current = here[here.length - 1] ?? current;
+          return location;
+        });
+        return scanText(
+          request,
+          sections.length,
+          async (index, visit) => {
+            const section = sections[index];
+            const doc = await section.createDocument();
+            const { chapter, anchors } = locations[index];
+            const first = anchors.keys().next().value;
+            const missing = first && !doc.getElementById(first) && !Array.from(doc.getElementsByTagName("a")).some(
+              (a) => a.getAttribute("name") === first
+            );
+            readRange(doc, void 0, void 0, toCfi(section), {
+              anchors,
+              chapter: missing ? void 0 : chapter,
+              visit(text, chapter2, locate) {
+                visit(text, () => ({
+                  chapterId: chapter2?.id,
+                  title: chapter2?.title ?? `Section ${index + 1}`,
+                  sectionIndex: index,
+                  cfi: locate()
+                }));
+              }
+            });
+          },
+          signal
+        );
+      },
       async read(chapterId) {
         const entry = entries.find((e) => e.id === chapterId);
         if (!entry) throw new ContentError("CHAPTER_NOT_FOUND");
@@ -480,12 +597,7 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
             doc,
             i === entry.start ? entry.from.fragment : void 0,
             i === entry.until.index ? entry.until.fragment : void 0,
-            (range) => {
-              try {
-                if (section.cfi) return cfi.joinIndir(section.cfi, cfi.fromRange(range));
-              } catch {
-              }
-            }
+            toCfi(section)
           );
           result.push(...segments);
         }
@@ -1640,8 +1752,11 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
 
     // Extraction owns a separate document from the rendered/vectorized book.
     let readingDocument = null;
+    const bookSearches = new Map();
     async function readBookContent(msg) {
-      const { requestId, documentId, chapterId } = msg;
+      const { requestId, documentId, chapterId, search } = msg;
+      const controller = search ? new AbortController() : null;
+      if (controller) bookSearches.set(requestId, controller);
       try {
         if (msg.base64) {
           const book = await window.makeBook(await createBookFileFromMessage(msg));
@@ -1652,15 +1767,22 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
           return;
         }
         const doc = readingDocument.doc;
-        const data = chapterId ? await doc.read(chapterId) : doc.chapters;
+        const data = search
+          ? await doc.search(search, controller.signal)
+          : chapterId ? await doc.read(chapterId) : doc.chapters;
         postToRN('bookContent', { requestId, data });
       } catch (error) {
         postToRN('bookContent', { requestId, error: error.code || 'CONTENT_UNAVAILABLE' });
+      } finally {
+        bookSearches.delete(requestId);
       }
     }
 
     async function handleCommand(msg) {
       switch (msg.type) {
+        case 'cancelBookSearch':
+          bookSearches.get(msg.requestId)?.abort();
+          break;
         case 'readBookContent':
           await readBookContent(msg);
           break;

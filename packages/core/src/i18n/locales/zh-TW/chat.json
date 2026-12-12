@@ -76,6 +76,9 @@
     "aborted": "使用者取消了產生"
   },
   "toolLabels": {
+    "searchFull": "已搜全書 · 找到 {{matches}} 段",
+    "searchPartial": "已搜 {{scanned}}/{{total}} 節 · 找到 {{matches}} 段",
+    "searchIndexOnly": "僅搜尋索引",
     "tagBooks": "為書籍新增標籤",
     "manageBookGroups": "管理書籍群組",
     "manageBookTags": "管理書籍標籤",

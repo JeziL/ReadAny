@@ -79,6 +79,9 @@
     "aborted": "用户取消了生成"
   },
   "toolLabels": {
+    "searchFull": "已搜全书 · 命中 {{matches}} 段",
+    "searchPartial": "已搜 {{scanned}}/{{total}} 节 · 命中 {{matches}} 段",
+    "searchIndexOnly": "仅搜索了索引",
     "tagBooks": "为书籍添加标签",
     "manageBookGroups": "管理书籍分组",
     "manageBookTags": "管理书籍标签",

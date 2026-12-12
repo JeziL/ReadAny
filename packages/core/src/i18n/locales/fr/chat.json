@@ -76,6 +76,9 @@
     "aborted": "Génération arrêtée par l'utilisateur"
   },
   "toolLabels": {
+    "searchFull": "Texte intégral · {{matches}} passages trouvés",
+    "searchPartial": "{{scanned}}/{{total}} sections · {{matches}} passages trouvés",
+    "searchIndexOnly": "Index uniquement",
     "tagBooks": "Étiqueter les livres",
     "manageBookGroups": "Gérer les groupes de livres",
     "manageBookTags": "Gérer les étiquettes",

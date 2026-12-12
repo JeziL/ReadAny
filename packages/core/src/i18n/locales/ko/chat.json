@@ -76,6 +76,9 @@
     "aborted": "사용자가 생성을 중단했어요"
   },
   "toolLabels": {
+    "searchFull": "전체 검색 · {{matches}}개 문단 일치",
+    "searchPartial": "{{scanned}}/{{total}}개 섹션 검색 · {{matches}}개 일치",
+    "searchIndexOnly": "색인만 검색",
     "tagBooks": "책에 태그 추가",
     "manageBookGroups": "도서 그룹 관리",
     "manageBookTags": "도서 태그 관리",

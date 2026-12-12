@@ -1,5 +1,7 @@
 import { type BookDocument, type Chapter, ContentError, type Segment } from "./index";
 
+import { scanText } from "./search";
+
 interface TocItem {
   label?: string;
   href?: string;
@@ -102,6 +104,11 @@ function readRange(
   from: string | undefined,
   until: string | undefined,
   toCfi: (range: Range) => string | undefined,
+  scan?: {
+    anchors: Map<string, Entry>;
+    chapter?: Entry;
+    visit: (text: string, chapter: Entry | undefined, locate: () => string | undefined) => void;
+  },
 ): Segment[] {
   const body = doc.body ?? doc.getElementsByTagName("body")[0];
   if (!body) throw new ContentError("NO_TEXT_LAYER");
@@ -113,14 +120,17 @@ function readRange(
   let text = "";
   function flush() {
     if (start && last && text.trim()) {
-      let cfi: string | undefined;
-      if (doc.createRange) {
+      const first = start;
+      const end = last;
+      const locate = () => {
+        if (!doc.createRange) return;
         const range = doc.createRange();
-        range.setStart(start, 0);
-        range.setEnd(last, last.length);
-        cfi = toCfi(range);
-      }
-      segments.push({ text: text.trim(), cfi });
+        range.setStart(first, 0);
+        range.setEnd(end, end.length);
+        return toCfi(range);
+      };
+      if (scan) scan.visit(text.trim(), scan.chapter, locate);
+      else segments.push({ text: text.trim(), cfi: locate() });
     }
     start = undefined;
     last = undefined;
@@ -128,6 +138,10 @@ function readRange(
   }
   function walk(element: Element) {
     const id = element.getAttribute("id") || element.getAttribute("name");
+    if (id && scan?.anchors.has(id)) {
+      flush();
+      scan.chapter = scan.anchors.get(id);
+    }
     if (until && id === until) {
       ended = true;
       return;
@@ -160,6 +174,15 @@ export function openFoliateDocument(
 ): BookDocument {
   const sections = book.sections ?? [];
   const entries = buildChapters(sections, book.toc ?? []);
+  function toCfi(section: SpineItem) {
+    return (range: Range) => {
+      try {
+        if (section.cfi) return cfi.joinIndir(section.cfi, cfi.fromRange(range));
+      } catch {
+        // Text remains useful without a precise jump target.
+      }
+    };
+  }
   return {
     chapters: entries.map(({ id, title, href, path, start, end }) => ({
       id,
@@ -169,6 +192,59 @@ export function openFoliateDocument(
       start,
       end,
     })),
+    // The spine, not the TOC, owns the text. Parent ranges overlap children,
+    // and a missing navigation anchor must never discard a readable resource.
+    search(request, signal) {
+      const starts = new Map<number, Entry[]>();
+      for (const entry of entries) {
+        const group = starts.get(entry.start) ?? [];
+        group.push(entry);
+        starts.set(entry.start, group);
+      }
+      let current: Entry | undefined;
+      const locations = sections.map((_, index) => {
+        const anchors = new Map<string, Entry>();
+        const here = starts.get(index) ?? [];
+        for (const entry of here) {
+          if (entry.from.fragment) anchors.set(entry.from.fragment, entry);
+          else current = entry;
+        }
+        const location = { chapter: current, anchors };
+        current = here[here.length - 1] ?? current;
+        return location;
+      });
+      return scanText(
+        request,
+        sections.length,
+        async (index, visit) => {
+          const section = sections[index];
+          const doc = await section.createDocument();
+          const { chapter, anchors } = locations[index];
+          // If the first boundary is broken, don't attribute its text to the
+          // previous chapter. A later valid boundary restores the real title.
+          const first = anchors.keys().next().value;
+          const missing =
+            first &&
+            !doc.getElementById(first) &&
+            !Array.from(doc.getElementsByTagName("a")).some(
+              (a) => a.getAttribute("name") === first,
+            );
+          readRange(doc, undefined, undefined, toCfi(section), {
+            anchors,
+            chapter: missing ? undefined : chapter,
+            visit(text, chapter, locate) {
+              visit(text, () => ({
+                chapterId: chapter?.id,
+                title: chapter?.title ?? `Section ${index + 1}`,
+                sectionIndex: index,
+                cfi: locate(),
+              }));
+            },
+          });
+        },
+        signal,
+      );
+    },
     async read(chapterId) {
       const entry = entries.find((e) => e.id === chapterId);
       if (!entry) throw new ContentError("CHAPTER_NOT_FOUND");
@@ -180,13 +256,7 @@ export function openFoliateDocument(
           doc,
           i === entry.start ? entry.from.fragment : undefined,
           i === entry.until.index ? entry.until.fragment : undefined,
-          (range) => {
-            try {
-              if (section.cfi) return cfi.joinIndir(section.cfi, cfi.fromRange(range));
-            } catch {
-              // Text remains useful without a precise jump target.
-            }
-          },
+          toCfi(section),
         );
         result.push(...segments);
       }

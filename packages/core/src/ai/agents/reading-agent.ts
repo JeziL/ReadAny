@@ -692,12 +692,23 @@ export async function* streamReadingAgent(
 
         // UI and synchronized history only need progress, never chapter bodies.
         if (result && typeof result === "object" && "status" in result && result.status === "ok") {
-          const { title, coverage, results, items } = result as Record<string, unknown>;
-          const progress = coverage as { scope?: string; complete?: boolean } | undefined;
+          const { title, coverage, results, items, totalMatches } = result as Record<
+            string,
+            unknown
+          >;
+          const progress = coverage as
+            | { scope?: string; complete?: boolean; scanned?: number; total?: number }
+            | undefined;
           result = {
             status: "ok",
             title,
-            coverage: progress && { scope: progress.scope, complete: progress.complete },
+            coverage: progress && {
+              scope: progress.scope,
+              complete: progress.complete,
+              scanned: progress.scanned,
+              total: progress.total,
+            },
+            totalMatches,
             count: Array.isArray(results)
               ? results.length
               : Array.isArray(items)

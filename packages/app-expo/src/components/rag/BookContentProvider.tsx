@@ -7,6 +7,7 @@ import {
   type Segment,
   registerEpubReader,
 } from "@readany/core/book-content";
+import type { TextSearchPage, TextSearchRequest } from "@readany/core/book-content/search";
 import type { Book } from "@readany/core/types";
 import { File } from "expo-file-system";
 import {
@@ -68,11 +69,15 @@ export function BookContentProvider({ children }: { children: ReactNode }) {
     const unregister = registerEpubReader(async (book) => {
       const file = await localFile(book);
       const documentId = JSON.stringify([book.id, book.fileHash, file.size, file.modificationTime]);
-      function request(chapterId?: string) {
+      function request(
+        options: { chapterId?: string; search?: TextSearchRequest },
+        signal?: AbortSignal,
+      ) {
         const result = queue.then(async () => {
+          if (signal?.aborted) throw new ContentError("CANCELLED");
           const base64 = activeId === documentId ? undefined : await file.base64();
           try {
-            const data = await extractor().readContent({ documentId, chapterId, base64 });
+            const data = await extractor().readContent({ documentId, ...options, base64 }, signal);
             activeId = documentId;
             return data;
           } catch (error) {
@@ -87,8 +92,9 @@ export function BookContentProvider({ children }: { children: ReactNode }) {
         return result;
       }
       return {
-        chapters: (await request()) as Chapter[],
-        read: (id) => request(id) as Promise<Segment[]>,
+        chapters: (await request({})) as Chapter[],
+        read: (chapterId) => request({ chapterId }) as Promise<Segment[]>,
+        search: (search, signal) => request({ search }, signal) as Promise<TextSearchPage>,
       };
     });
     return () => {

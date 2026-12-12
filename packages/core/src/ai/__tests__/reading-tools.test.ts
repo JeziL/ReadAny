@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type BookDocument, registerEpubReader } from "../../book-content";
+import { search } from "../../rag/search";
 import type { Book, ReadingContext } from "../../types";
 import { ReadingSources } from "../reading-sources";
 import { getAvailableTools } from "../tools";
+
+vi.mock("../../rag/search", () => ({ search: vi.fn() }));
 
 const book = { id: "a", format: "epub" } as Book;
 const snapshot = {
@@ -12,7 +15,11 @@ const snapshot = {
 let unregister: (() => void) | undefined;
 afterEach(() => unregister?.());
 
-function fixture(context: ReadingContext | null = snapshot, signal?: AbortSignal) {
+function fixture(
+  context: ReadingContext | null = snapshot,
+  signal?: AbortSignal,
+  isVectorized = false,
+) {
   const text = `${"汉字🌕".repeat(380)}最后的反转`;
   const read = vi.fn(async (id: string) => [
     { text: id === "VI" ? text : "neighbor", cfi: "epubcfi(/6/4)" },
@@ -33,7 +40,7 @@ function fixture(context: ReadingContext | null = snapshot, signal?: AbortSignal
     bookId: book.id,
     snapshot: context,
     sources,
-    isVectorized: false,
+    isVectorized,
     enabledSkills: [],
     signal,
   });
@@ -161,5 +168,126 @@ describe("model-facing reading tools", () => {
     controller.abort();
     await expect(run("get_toc", {})).resolves.toMatchObject({ code: "CANCELLED" });
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("whole-book search", () => {
+  it.each([false, true])(
+    "finds a final section beyond 40 even with an incomplete index (%s)",
+    async (indexed) => {
+      const { run, open, read } = fixture(snapshot, undefined, indexed);
+      vi.mocked(search).mockResolvedValue([
+        { chunk: { content: "related", chapterTitle: "Intro", chapterIndex: 0 } },
+      ] as Awaited<ReturnType<typeof search>>);
+      open.mockResolvedValue({
+        chapters: Array.from({ length: 125 }, (_, i) => ({
+          id: String(i),
+          title: String(i + 1),
+          start: i,
+          end: i,
+        })),
+        read,
+      });
+      read.mockImplementation(async (id) => [
+        { text: id === "124" ? "尾声独有的词" : "一些文字", cfi: id },
+      ]);
+      const page = await run("search_book", { query: "独有的词" });
+      expect(page).toMatchObject({
+        results: [{ title: "125" }],
+        totalMatches: 1,
+        coverage: { complete: true, scanned: 125, total: 125 },
+      });
+      expect(read).toHaveBeenCalledTimes(125);
+      if (indexed) expect(page).toMatchObject({ related: [{ title: "Intro" }] });
+    },
+  );
+  it("counts through the end even when the first chapter fills a page", async () => {
+    const { run, read } = fixture();
+    read.mockImplementation(async (id) =>
+      Array.from({ length: id === "VI" ? 5 : 1 }, (_, i) => ({
+        text: `example ${id} ${i}`,
+        cfi: `${id}-${i}`,
+      })),
+    );
+    const args = { query: "example", exact: true };
+    const first = (await run("search_book", args)) as { nextCursor: string };
+    expect(first).toMatchObject({
+      totalMatches: 6,
+      lastMatch: { title: "Seven" },
+      coverage: { complete: true },
+    });
+    expect(first.nextCursor).toBeTruthy();
+    await expect(
+      run("search_book", { ...args, cursor: first.nextCursor, query: "other" }),
+    ).resolves.toMatchObject({ code: "STALE_CURSOR" });
+    const second = await run("search_book", { ...args, cursor: first.nextCursor });
+    expect(second).toMatchObject({ totalMatches: 6, results: [{ title: "Seven" }] });
+    expect(second).not.toHaveProperty("nextCursor", expect.any(String));
+    expect(read.mock.calls.map(([id]) => id)).toEqual(["VI", "VII", "VII"]);
+  });
+  it("reports incomplete coverage instead of a false whole-book zero", async () => {
+    const { run, read } = fixture();
+    read.mockRejectedValueOnce(new Error("private-path"));
+    const page = await run("search_book", { query: "not found", exact: true });
+    expect(page).toMatchObject({
+      results: [],
+      coverage: { complete: false, scanned: 1, total: 2 },
+    });
+    expect(JSON.stringify(page)).not.toContain("private-path");
+  });
+  it("keeps a stalled ranking service from masking text results", async () => {
+    vi.useFakeTimers();
+    try {
+      const { run } = fixture(snapshot, undefined, true);
+      vi.mocked(search).mockReturnValueOnce(new Promise(() => {}));
+      const response = run("search_book", { query: "反转" });
+      await vi.advanceTimersByTimeAsync(8000);
+      await expect(response).resolves.toMatchObject({
+        totalMatches: 1,
+        coverage: { complete: true },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("keeps index fallback distinct from a complete text search", async () => {
+    const { run, open } = fixture(snapshot, undefined, true);
+    open.mockRejectedValueOnce(new Error("missing"));
+    vi.mocked(search).mockResolvedValueOnce([
+      { chunk: { content: "related", chapterTitle: "Intro", chapterIndex: 0 } },
+    ] as Awaited<ReturnType<typeof search>>);
+    await expect(run("search_book", { query: "search" })).resolves.toMatchObject({
+      coverage: { scope: "index", complete: false },
+      results: [{ title: "Intro" }],
+    });
+  });
+  it("expands a match from a later paragraph and keeps its CFI", async () => {
+    const { run, read } = fixture();
+    read.mockImplementation(async (id) =>
+      id === "VI"
+        ? [
+            { text: "A", cfi: "A" },
+            { text: "B", cfi: "B" },
+            { text: "needle", cfi: "C" },
+          ]
+        : [],
+    );
+    await run("search_book", { query: "needle", exact: true });
+    await expect(run("read_passage", { anchor: "s1" })).resolves.toMatchObject({
+      anchorIndex: 1,
+      segments: [{ text: "B" }, { text: "needle" }],
+    });
+  });
+  it("stops scanning on cancellation", async () => {
+    const controller = new AbortController();
+    const { run, read } = fixture(snapshot, controller.signal);
+    read.mockImplementationOnce(async () => {
+      controller.abort();
+      return [];
+    });
+    await expect(run("search_book", { query: "missing" })).resolves.toMatchObject({
+      code: "CANCELLED",
+    });
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });

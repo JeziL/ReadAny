@@ -1,4 +1,5 @@
 import type { Book } from "../types";
+import type { TextSearchPage, TextSearchRequest } from "./search";
 
 export interface Chapter {
   id: string;
@@ -17,6 +18,7 @@ export interface Segment {
 
 export interface BookDocument {
   chapters: Chapter[];
+  search?(request: TextSearchRequest, signal?: AbortSignal): Promise<TextSearchPage>;
   read(chapterId: string): Promise<Segment[]>;
 }
 

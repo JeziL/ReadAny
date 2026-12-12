@@ -7,6 +7,7 @@ import {
   resolveCurrentChapter,
 } from "../../book-content";
 import { locatePassage } from "../../book-content/passage";
+import { type TextHit, searchDocument } from "../../book-content/search";
 import { getBook } from "../../db/database";
 import { search } from "../../rag/search";
 import type { Book, ReadingContext } from "../../types";
@@ -21,6 +22,22 @@ interface Options {
   isVectorized: boolean;
   sources: ReadingSources;
   signal?: AbortSignal;
+}
+
+// An optional remote embedding call must not consume the entire tool timeout
+// and hide successful local full-text results.
+async function rankedPassages(bookId: string, query: string) {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      search({ bookId, query, mode: "hybrid", topK: 5, threshold: 0.3 }).catch(() => []),
+      new Promise<never[]>((resolve) => {
+        timeout = setTimeout(() => resolve([]), 8_000);
+      }),
+    ]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
 }
 
 async function openDocument(options: Options): Promise<BookDocument> {
@@ -94,7 +111,15 @@ export function createReadingTools(options: Options): ToolDefinition[] {
     if (!raw.length) throw new ContentError("NO_TEXT_LAYER");
     return raw;
   }
-  const locations = new Map<string, { chapter: Chapter; index: number }>();
+  const locations = new Map<string, { chapter: Chapter; index?: number; excerpt?: Segment }>();
+  const searchCounts = new Map<string, number[]>();
+  function searchHit(hit: TextHit, doc: BookDocument) {
+    const { chapterId, title, sectionIndex, text, cfi } = hit;
+    const sourceId = sources.add(bookId, title, sectionIndex, text, cfi);
+    const chapter = doc.chapters.find((c) => c.id === chapterId);
+    if (sourceId && chapter) locations.set(sourceId, { chapter, excerpt: { text, cfi } });
+    return { chapterId, title, text, sourceId };
+  }
   function addSource(chapter: Chapter, index: number, text: string, cfi?: string) {
     const sourceId = sources.add(bookId, chapter.title, chapter.start, text, cfi);
     if (sourceId) locations.set(sourceId, { chapter, index });
@@ -221,11 +246,12 @@ export function createReadingTools(options: Options): ToolDefinition[] {
         const anchor = String(args.anchor);
         const location = locations.get(anchor);
         const excerpt =
-          anchor === "selection"
+          location?.excerpt ??
+          (anchor === "selection"
             ? snapshot?.selection
             : anchor === "current" && snapshot
               ? { text: snapshot.surroundingText, cfi: snapshot.currentPosition?.cfi }
-              : null;
+              : null);
         if (!location && !excerpt?.text) throw new ContentError("ANCHOR_UNAVAILABLE");
         const doc = await open();
         const chapter =
@@ -260,7 +286,7 @@ export function createReadingTools(options: Options): ToolDefinition[] {
     {
       name: "search_book",
       description:
-        "Find relevant passages in the book. Results are excerpts, not complete chapters. Set exact for literal matches in reading order.",
+        "Search the whole book. totalMatches counts matching paragraphs, not occurrences. Results are paged in reading order. lastMatch previews the end of the matches. related is a separate ranked index sample. Only coverage.complete proves all text sections were scanned. Set exact for a literal phrase without related results.",
       parameters: {
         query: { type: "string", description: "Text or topic to find", required: true },
         exact: { type: "boolean", description: "Literal phrase in reading order" },
@@ -269,76 +295,61 @@ export function createReadingTools(options: Options): ToolDefinition[] {
       async execute(args) {
         const query = String(args.query ?? "").trim();
         if (!query) throw new ContentError("EMPTY_QUERY");
-        if (options.isVectorized && !args.exact && !args.cursor) {
-          const hits = await search({
+        const exact = args.exact === true;
+        const key = JSON.stringify(["search", query, exact]);
+        const { index: offset } = resume(key, args.cursor);
+        const counts = offset ? searchCounts.get(key) : undefined;
+        const ranked =
+          options.isVectorized && !exact && !offset
+            ? rankedPassages(bookId, query)
+            : Promise.resolve([]);
+        const scan = async () => {
+          const doc = await open();
+          checkSignal();
+          const page = await searchDocument(doc, { query, exact, offset, counts }, signal);
+          return { doc, page };
+        };
+        const [raw, hits] = await Promise.all([scan().catch((error) => ({ error })), ranked]);
+        checkSignal();
+        const related = hits.map(({ chunk }) => ({
+          title: chunk.chapterTitle,
+          text: chunk.content.slice(0, 900),
+          sourceId: sources.add(
             bookId,
-            query,
-            mode: "hybrid",
-            topK: 5,
-            threshold: 0.3,
-          }).catch(() => []);
-          checkSignal();
-          if (hits.length)
-            return {
-              status: "ok",
-              order: "relevance",
-              results: hits.map(({ chunk }) => ({
-                title: chunk.chapterTitle,
-                text: chunk.content.slice(0, 900),
-                sourceId: sources.add(
-                  bookId,
-                  chunk.chapterTitle,
-                  chunk.chapterIndex,
-                  chunk.content,
-                  chunk.startCfi,
-                ),
-              })),
-            };
+            chunk.chapterTitle,
+            chunk.chapterIndex,
+            chunk.content,
+            chunk.startCfi,
+          ),
+        }));
+        if ("error" in raw) {
+          if (!related.length) throw raw.error;
+          return {
+            status: "ok",
+            order: "relevance",
+            results: related,
+            coverage: { scope: "index", complete: false },
+          };
         }
-        const doc = await open();
-        const key = JSON.stringify(["search", query, !!args.exact]);
-        let { index, offset } = resume(key, args.cursor);
-        const terms = args.exact ? [query.toLowerCase()] : query.toLowerCase().split(/\s+/);
-        const results = [];
-        const skipped = [];
-        const end = Math.min(index + 40, doc.chapters.length);
-        for (; index < end; index++, offset = 0) {
-          checkSignal();
-          const chapter = doc.chapters[index];
-          const segments = await doc.read(chapter.id).catch(() => null);
-          checkSignal();
-          if (!segments) {
-            skipped.push(chapter.id);
-            continue;
-          }
-          for (; offset < segments.length; offset++) {
-            const { text, cfi } = segments[offset];
-            const lower = text.toLowerCase();
-            const at = terms.map((term) => lower.indexOf(term)).find((n) => n >= 0);
-            if (at === undefined) continue;
-            const excerpt = text.slice(Math.max(0, at - 250), at + 500);
-            results.push({
-              chapterId: chapter.id,
-              title: chapter.title,
-              text: excerpt,
-              sourceId: addSource(chapter, offset, excerpt, cfi),
-            });
-            if (results.length === 5)
-              return {
-                status: "ok",
-                order: "document",
-                results,
-                skipped,
-                nextCursor: save(key, index, offset + 1),
-              };
-          }
-        }
+        const { doc, page } = raw;
+        searchCounts.set(key, page.counts);
+        const skipped = page.counts.flatMap((n, i) => (n < 0 ? [i] : []));
+        const end = offset + page.results.length;
         return {
           status: "ok",
           order: "document",
-          results,
-          skipped,
-          nextCursor: index < doc.chapters.length ? save(key, index) : undefined,
+          coverage: {
+            scope: "book",
+            complete: !skipped.length,
+            scanned: page.counts.length - skipped.length,
+            total: page.counts.length,
+          },
+          skippedSections: skipped,
+          totalMatches: page.totalMatches,
+          results: page.results.map((hit) => searchHit(hit, doc)),
+          lastMatch: page.lastMatch && searchHit(page.lastMatch, doc),
+          related: related.length ? related : undefined,
+          nextCursor: end < page.totalMatches ? save(key, end) : undefined,
         };
       },
     },

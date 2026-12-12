@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createToolCallPart } from "../../types/message";
 import {
   applyToolResultToParts,
+  getBookSearchLabel,
   getChapterReadLabel,
   markRunningToolCallPartsAsError,
 } from "../tool-call-state";
@@ -17,6 +18,23 @@ describe("tool call state helpers", () => {
     });
   });
 
+  it("shows full, partial and index-only coverage independently from page size", () => {
+    for (const [scope, complete, key] of [
+      ["book", true, "searchFull"],
+      ["book", false, "searchPartial"],
+      ["index", false, "searchIndexOnly"],
+    ] as const) {
+      const part = createToolCallPart("search_book", { query: "lake" });
+      applyToolResultToParts([part], part.name, {
+        count: 5,
+        totalMatches: 7,
+        coverage: { scope, complete, scanned: complete ? 125 : 124, total: 125 },
+      });
+      const label = getBookSearchLabel(part);
+      expect(label?.key).toBe(`toolLabels.${key}`);
+      if (scope === "book") expect(label?.values.matches).toBe(7);
+    }
+  });
   it("pairs simultaneous reads of different chapters by call ID", () => {
     const first = createToolCallPart("read_chapter", { chapterId: "A" });
     const second = createToolCallPart("read_chapter", { chapterId: "B" });

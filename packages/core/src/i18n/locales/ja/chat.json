@@ -76,6 +76,9 @@
     "aborted": "ユーザーにより生成を停止しました"
   },
   "toolLabels": {
+    "searchFull": "全文検索 · {{matches}} 段落が一致",
+    "searchPartial": "{{scanned}}/{{total}} 節を検索 · {{matches}} 件",
+    "searchIndexOnly": "インデックスのみ検索",
     "tagBooks": "本にタグを追加",
     "manageBookGroups": "本のグループを管理",
     "manageBookTags": "本のタグを管理",

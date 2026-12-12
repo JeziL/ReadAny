@@ -1301,8 +1301,11 @@
 
     // Extraction owns a separate document from the rendered/vectorized book.
     let readingDocument = null;
+    const bookSearches = new Map();
     async function readBookContent(msg) {
-      const { requestId, documentId, chapterId } = msg;
+      const { requestId, documentId, chapterId, search } = msg;
+      const controller = search ? new AbortController() : null;
+      if (controller) bookSearches.set(requestId, controller);
       try {
         if (msg.base64) {
           const book = await window.makeBook(await createBookFileFromMessage(msg));
@@ -1313,15 +1316,22 @@
           return;
         }
         const doc = readingDocument.doc;
-        const data = chapterId ? await doc.read(chapterId) : doc.chapters;
+        const data = search
+          ? await doc.search(search, controller.signal)
+          : chapterId ? await doc.read(chapterId) : doc.chapters;
         postToRN('bookContent', { requestId, data });
       } catch (error) {
         postToRN('bookContent', { requestId, error: error.code || 'CONTENT_UNAVAILABLE' });
+      } finally {
+        bookSearches.delete(requestId);
       }
     }
 
     async function handleCommand(msg) {
       switch (msg.type) {
+        case 'cancelBookSearch':
+          bookSearches.get(msg.requestId)?.abort();
+          break;
         case 'readBookContent':
           await readBookContent(msg);
           break;
