@@ -17,12 +17,6 @@ vi.mock("../llm-provider", () => ({
   })),
 }));
 
-const getReadingContextSnapshotMock = vi.hoisted(() => vi.fn(() => null));
-
-vi.mock("../reading-context-service", () => ({
-  getReadingContextSnapshot: getReadingContextSnapshotMock,
-}));
-
 function makeAIConfig(): AIConfig {
   return {
     endpoints: [
@@ -46,8 +40,6 @@ function makeAIConfig(): AIConfig {
 
 beforeEach(() => {
   createReactAgentMock.mockReset();
-  getReadingContextSnapshotMock.mockReset();
-  getReadingContextSnapshotMock.mockReturnValue(null);
   vi.useRealTimers();
 });
 
@@ -92,7 +84,7 @@ describe("streamReadingAgent tool registration", () => {
     expect(createReactAgentMock).not.toHaveBeenCalled();
   });
 
-  it("registers fallback tools when only bookId is available", async () => {
+  it("registers reading tools when only bookId is available", async () => {
     createReactAgentMock.mockReturnValue({
       streamEvents: vi.fn(() => ({
         [Symbol.asyncIterator]: async function* () {
@@ -121,10 +113,10 @@ describe("streamReadingAgent tool registration", () => {
     const call = createReactAgentMock.mock.calls[createReactAgentMock.mock.calls.length - 1]?.[0];
     const toolNames = (call.tools as ToolDefinition[]).map((tool) => tool.name);
 
-    expect(toolNames).toContain("fallbackToc");
-    expect(toolNames).toContain("fallbackSearch");
-    expect(toolNames).toContain("fallbackChapterContext");
-    expect(toolNames).toContain("addCitation");
+    expect(toolNames).toContain("get_toc");
+    expect(toolNames).toContain("search_book");
+    expect(toolNames).toContain("read_chapter");
+    expect(toolNames).not.toContain("resolveChapterReference");
   });
 
   it("registers tool schemas that can be represented as JSON Schema", async () => {
@@ -259,7 +251,7 @@ describe("streamReadingAgent tool registration", () => {
     await pending;
   });
 
-  it("keeps tool-call turn text out of the final response before addCitation completes", async () => {
+  it("keeps planning text and unverified legacy citation events out of the final response", async () => {
     createReactAgentMock.mockReturnValue({
       streamEvents: vi.fn(() => ({
         [Symbol.asyncIterator]: async function* () {
@@ -360,15 +352,12 @@ describe("streamReadingAgent tool registration", () => {
         }),
         expect.objectContaining({ type: "tool_call", name: "addCitation" }),
         expect.objectContaining({
-          type: "citation",
-          citation: expect.objectContaining({ citationIndex: 1 }),
-        }),
-        expect.objectContaining({
           type: "token",
           content: "Final answer with a registered citation.[1]",
         }),
       ]),
     );
+    expect(events).not.toContainEqual(expect.objectContaining({ type: "citation" }));
     expect(events).not.toContainEqual(
       expect.objectContaining({
         type: "token",
@@ -408,7 +397,7 @@ describe("streamReadingAgent tool registration", () => {
             event: "on_chat_model_end",
             data: {
               output: {
-                tool_calls: [{ name: "getCurrentChapter", args: {} }],
+                tool_calls: [{ name: "read_chapter", args: { chapterId: "current" } }],
               },
             },
           };
@@ -438,7 +427,7 @@ describe("streamReadingAgent tool registration", () => {
           type: "reasoning",
           content: "I should inspect the current chapter first.",
         }),
-        expect.objectContaining({ type: "tool_call", name: "getCurrentChapter" }),
+        expect.objectContaining({ type: "tool_call", name: "read_chapter" }),
       ]),
     );
   });
@@ -498,230 +487,47 @@ describe("streamReadingAgent tool registration", () => {
     );
   });
 
-  it("limits chapter reference resolution to three real attempts per turn", async () => {
-    const resolveCalls: string[] = [];
-    const resolveTool: ToolDefinition = {
-      name: "resolveChapterReference",
-      description: "Resolve chapter references",
-      parameters: {
-        query: { type: "string", description: "query", required: true },
-      },
-      execute: vi.fn(async (args) => {
-        resolveCalls.push(String(args.query || ""));
-        return {
-          matched: false,
-          confidence: 0.4,
-          matchType: "weak",
-          candidates: [
-            {
-              chapterIndex: 3,
-              chapterTitle: "第3章",
-              confidence: 0.4,
-              matchType: "weak",
-              reason: "weak textual similarity",
-            },
-          ],
-          reason: "No reliable chapter reference found",
-        };
-      }),
-    };
-
-    let capturedTools: any[] = [];
-    createReactAgentMock.mockImplementation((config) => {
-      capturedTools = config.tools;
-      return {
-        streamEvents: vi.fn(() => ({
-          [Symbol.asyncIterator]: async function* () {
-            // no-op stream
+  it("keeps the same tools, prompt and budget across languages, tasks and index states", async () => {
+    const streamEvents = vi.fn(async function* (_input: unknown, _options: unknown) {});
+    createReactAgentMock.mockReturnValue({ streamEvents });
+    const variants = [
+      "总结这一章",
+      "总结本章",
+      "Summarize this chapter",
+      "比较本章和第三章",
+      "你好",
+      "分析书中标签的含义",
+    ];
+    const configurations = [];
+    for (const isVectorized of [true, false]) {
+      for (const question of variants) {
+        for await (const event of streamReadingAgent(
+          {
+            aiConfig: makeAIConfig(),
+            book: null,
+            bookId: "book-1",
+            semanticContext: null,
+            enabledSkills: [],
+            isVectorized,
+            getAvailableTools,
           },
-        })),
-      };
-    });
-
-    for await (const event of streamReadingAgent(
-      {
-        aiConfig: makeAIConfig(),
-        book: null,
-        bookId: "book-1",
-        semanticContext: null,
-        enabledSkills: [],
-        isVectorized: true,
-        getAvailableTools: () => [resolveTool],
-      },
-      "张三疯那一章讲了什么",
-    )) {
-      void event;
+          question,
+        )) {
+          expect(event.type).not.toBe("error");
+        }
+        const config = createReactAgentMock.mock.lastCall?.[0];
+        configurations.push({
+          prompt: config.prompt,
+          tools: config.tools.map((t: { name: string; schema: z.ZodType }) => [
+            t.name,
+            z.toJSONSchema(t.schema),
+          ]),
+          budget: vi.mocked(streamEvents).mock.lastCall?.[1],
+        });
+      }
     }
-
-    const wrappedResolveTool = capturedTools.find(
-      (tool) => tool.name === "resolveChapterReference",
-    );
-    expect(wrappedResolveTool).toBeDefined();
-
-    const first = JSON.parse(await wrappedResolveTool.func({ query: "张三疯那一章讲了什么" }));
-    const second = JSON.parse(await wrappedResolveTool.func({ query: "张三疯那一章讲了什么" }));
-    const third = JSON.parse(await wrappedResolveTool.func({ query: "张三疯那一章讲了什么" }));
-
-    expect(resolveCalls).toHaveLength(3);
-    expect(resolveCalls[0]).toBe("张三疯那一章讲了什么");
-    expect(resolveCalls[1]).toBe("张三疯");
-    expect(resolveCalls[2]).toBe("张三疯");
-    expect(first.matched).toBe(false);
-    expect(second.matched).toBe(false);
-    expect(third.matched).toBe(false);
-
-    const fourth = JSON.parse(await wrappedResolveTool.func({ query: "张三疯那一章讲了什么" }));
-    expect(fourth.attemptLimitReached).toBe(true);
-    expect(fourth.notice).toBe("未能可靠定位章节，请补充更准确的章节名");
-    expect(fourth.attemptedQueries).toEqual(["张三疯那一章讲了什么", "张三疯", "张三疯"]);
-  });
-
-  it("keeps RAG fallback available for current-page questions on indexed books", async () => {
-    let capturedTools: any[] = [];
-    createReactAgentMock.mockImplementation((config) => {
-      capturedTools = config.tools;
-      return {
-        streamEvents: vi.fn(() => ({
-          [Symbol.asyncIterator]: async function* () {
-            // no-op stream
-          },
-        })),
-      };
-    });
-
-    for await (const event of streamReadingAgent(
-      {
-        aiConfig: makeAIConfig(),
-        book: null,
-        bookId: "book-1",
-        semanticContext: null,
-        enabledSkills: [],
-        isVectorized: true,
-        getAvailableTools,
-      },
-      "我看到这里是什么意思",
-    )) {
-      void event;
-    }
-
-    const toolNames = capturedTools.map((tool) => tool.name);
-    expect(toolNames).toContain("getCurrentChapter");
-    expect(toolNames).toContain("getSurroundingContext");
-    expect(toolNames).toContain("getReadingProgress");
-    expect(toolNames).toContain("ragSearch");
-    expect(toolNames).toContain("ragContext");
-    expect(toolNames).not.toContain("resolveChapterReference");
-    expect(toolNames.indexOf("getSurroundingContext")).toBeLessThan(toolNames.indexOf("ragSearch"));
-  });
-
-  it("does not misroute generic analysis requests into current-page-only tools", async () => {
-    let capturedTools: any[] = [];
-    createReactAgentMock.mockImplementation((config) => {
-      capturedTools = config.tools;
-      return {
-        streamEvents: vi.fn(() => ({
-          [Symbol.asyncIterator]: async function* () {
-            // no-op stream
-          },
-        })),
-      };
-    });
-
-    for await (const event of streamReadingAgent(
-      {
-        aiConfig: makeAIConfig(),
-        book: null,
-        bookId: "book-1",
-        semanticContext: null,
-        enabledSkills: [],
-        isVectorized: true,
-        getAvailableTools,
-      },
-      "帮我分析一下主角",
-    )) {
-      void event;
-    }
-
-    const toolNames = capturedTools.map((tool) => tool.name);
-    expect(toolNames).toContain("ragSearch");
-    expect(toolNames).toContain("ragContext");
-    expect(toolNames).toContain("summarize");
-    expect(toolNames).toContain("getCurrentChapter");
-    expect(toolNames.indexOf("ragSearch")).toBeLessThan(toolNames.indexOf("getCurrentChapter"));
-  });
-
-  it("keeps indexed search and toc fallbacks for specific chapter requests", async () => {
-    let capturedTools: any[] = [];
-    createReactAgentMock.mockImplementation((config) => {
-      capturedTools = config.tools;
-      return {
-        streamEvents: vi.fn(() => ({
-          [Symbol.asyncIterator]: async function* () {
-            // no-op stream
-          },
-        })),
-      };
-    });
-
-    for await (const event of streamReadingAgent(
-      {
-        aiConfig: makeAIConfig(),
-        book: null,
-        bookId: "book-1",
-        semanticContext: null,
-        enabledSkills: [],
-        isVectorized: true,
-        getAvailableTools,
-      },
-      "第十二章里主角为什么离开",
-    )) {
-      void event;
-    }
-
-    const toolNames = capturedTools.map((tool) => tool.name);
-    expect(toolNames).toContain("resolveChapterReference");
-    expect(toolNames).toContain("ragSearch");
-    expect(toolNames).toContain("ragToc");
-    expect(toolNames).toContain("ragContext");
-    expect(toolNames.indexOf("resolveChapterReference")).toBeLessThan(
-      toolNames.indexOf("ragSearch"),
-    );
-  });
-
-  it("routes library requests away from book-content tools", async () => {
-    let capturedTools: any[] = [];
-    createReactAgentMock.mockImplementation((config) => {
-      capturedTools = config.tools;
-      return {
-        streamEvents: vi.fn(() => ({
-          [Symbol.asyncIterator]: async function* () {
-            // no-op stream
-          },
-        })),
-      };
-    });
-
-    for await (const event of streamReadingAgent(
-      {
-        aiConfig: makeAIConfig(),
-        book: null,
-        bookId: "book-1",
-        semanticContext: null,
-        enabledSkills: [],
-        isVectorized: true,
-        getAvailableTools,
-      },
-      "帮我看看书库里有哪些标签",
-    )) {
-      void event;
-    }
-
-    const toolNames = capturedTools.map((tool) => tool.name);
-    expect(toolNames).toContain("manageBookTags");
-    expect(toolNames).toContain("listBooks");
-    expect(toolNames).not.toContain("ragSearch");
-    expect(toolNames).not.toContain("ragContext");
-    expect(toolNames).not.toContain("summarize");
+    expect(configurations[0].tools.map(([name]: string[]) => name)).toContain("read_chapter");
+    for (const config of configurations) expect(config).toEqual(configurations[0]);
   });
 
   it("reuses duplicate search requests within the same turn", async () => {

@@ -1,0 +1,366 @@
+import {
+  type BookDocument,
+  type Chapter,
+  ContentError,
+  type Segment,
+  openEpubDocument,
+  resolveCurrentChapter,
+} from "../../book-content";
+import { locatePassage } from "../../book-content/passage";
+import { getBook } from "../../db/database";
+import { search } from "../../rag/search";
+import type { Book, ReadingContext } from "../../types";
+import { fallbackContentService } from "../fallback-content-service";
+import type { ReadingSources } from "../reading-sources";
+import type { ToolDefinition } from "./tool-types";
+
+interface Options {
+  bookId: string;
+  book?: Book | null;
+  snapshot?: ReadingContext | null;
+  isVectorized: boolean;
+  sources: ReadingSources;
+  signal?: AbortSignal;
+}
+
+async function openDocument(options: Options): Promise<BookDocument> {
+  const book = options.book ?? (await getBook(options.bookId));
+  if (!book || book.deletedAt || book.id !== options.bookId)
+    throw new ContentError("BOOK_UNAVAILABLE");
+  if (book.format === "epub") return openEpubDocument(book);
+  // Compatibility adapter for formats without a lazy spine reader yet.
+  const chapters = await fallbackContentService.getChapters(book);
+  return {
+    chapters: chapters.map((c, i) => ({
+      id: `ch_${i + 1}`,
+      title: c.title,
+      start: c.index,
+      end:
+        book.format === "pdf"
+          ? (chapters[i + 1]?.index ?? c.index + (c.segments?.length || 1)) - 1
+          : c.index,
+    })),
+    async read(id) {
+      const chapter = chapters.find((_c, i) => id === `ch_${i + 1}`);
+      if (!chapter) throw new ContentError("CHAPTER_NOT_FOUND");
+      return chapter.segments?.length ? chapter.segments : [{ text: chapter.content }];
+    },
+  };
+}
+
+interface Cursor {
+  key: string;
+  index: number;
+  offset: number;
+}
+
+// Use a conservative CJK estimate, and never split a surrogate pair.
+function takePrefix(text: string, budget: number) {
+  let length = 0;
+  let remaining = budget;
+  for (const character of text) {
+    const cost = character.charCodeAt(0) < 128 ? 0.25 : 1;
+    if (remaining < cost) break;
+    remaining -= cost;
+    length += character.length;
+  }
+  return { length, remaining };
+}
+
+export function createReadingTools(options: Options): ToolDefinition[] {
+  const { bookId, signal, sources } = options;
+  const snapshot = options.snapshot?.bookId === bookId ? options.snapshot : null;
+  let document: Promise<BookDocument> | undefined;
+  function open() {
+    document ??= openDocument(options).catch((error) => {
+      document = undefined;
+      throw error;
+    });
+    return document;
+  }
+  const reads = new Map<string, Promise<Segment[]>>();
+  async function read(doc: BookDocument, key: string) {
+    checkSignal();
+    let reading = reads.get(key);
+    if (!reading) {
+      reading = doc.read(key).catch((error) => {
+        reads.delete(key);
+        throw error;
+      });
+      reads.set(key, reading);
+    }
+    const raw = await reading;
+    checkSignal();
+    if (!raw.length) throw new ContentError("NO_TEXT_LAYER");
+    return raw;
+  }
+  const locations = new Map<string, { chapter: Chapter; index: number }>();
+  function addSource(chapter: Chapter, index: number, text: string, cfi?: string) {
+    const sourceId = sources.add(bookId, chapter.title, chapter.start, text, cfi);
+    if (sourceId) locations.set(sourceId, { chapter, index });
+    return sourceId;
+  }
+  const cursors = new Map<string, Cursor>();
+  function resume(key: string, cursor: unknown) {
+    if (cursor === undefined) return { index: 0, offset: 0 };
+    const value = cursors.get(String(cursor));
+    if (!value || value.key !== key) throw new ContentError("STALE_CURSOR");
+    return value;
+  }
+  function save(key: string, index: number, offset = 0) {
+    const id = `cur_${Math.random().toString(36).slice(2)}`;
+    cursors.set(id, { key, index, offset });
+    return id;
+  }
+  function checkSignal() {
+    if (signal?.aborted) throw new ContentError("CANCELLED");
+  }
+  const cursor = {
+    type: "string" as const,
+    description: "Opaque nextCursor from the preceding page of this request.",
+  };
+  const tools: ToolDefinition[] = [
+    {
+      name: "get_toc",
+      description:
+        "List chapter IDs, titles and parent headings in reading order. Optional title substring filter.",
+      parameters: { query: { type: "string", description: "Part of a chapter title" }, cursor },
+      async execute(args) {
+        const doc = await open();
+        const query = String(args.query ?? "")
+          .trim()
+          .toLowerCase();
+        const key = `toc:${query}`;
+        const { index } = resume(key, args.cursor);
+        const chapters = doc.chapters.filter((c) => c.title.toLowerCase().includes(query));
+        const items = chapters
+          .slice(index, index + 60)
+          .map(({ id, title, path }) => ({ chapterId: id, title, path }));
+        const end = index + items.length;
+        return {
+          status: "ok",
+          items,
+          total: chapters.length,
+          nextCursor: end < chapters.length ? save(key, end) : undefined,
+        };
+      },
+    },
+    {
+      name: "read_chapter",
+      description:
+        "Read original chapter text. 'current' means the chapter at send time. A partial result includes nextCursor for continuing the same chapter.",
+      parameters: {
+        chapterId: {
+          type: "string",
+          description: "'current' or a chapterId from the table of contents",
+          required: true,
+        },
+        cursor,
+        maxTokens: { type: "number", description: "Approximate page size, 256 to 6000 tokens." },
+      },
+      async execute(args) {
+        if (args.chapterId === "current" && (!snapshot || snapshot.currentChapter.index < 0))
+          throw new ContentError("NO_CURRENT_LOCATION");
+        const doc = await open();
+        const chapter =
+          args.chapterId === "current"
+            ? resolveCurrentChapter(doc.chapters, snapshot?.currentChapter)
+            : doc.chapters.find((c) => c.id === args.chapterId);
+        if (!chapter) throw new ContentError("CHAPTER_NOT_FOUND");
+        const key = chapter.id;
+        let { index, offset } = resume(key, args.cursor);
+        const raw = await read(doc, key);
+        let remaining = Math.min(6000, Math.max(256, Math.floor(Number(args.maxTokens) || 4000)));
+        const segments = [];
+        while (index < raw.length && remaining > 24) {
+          const segment = raw[index];
+          const rest = segment.text.slice(offset);
+          const { length: count, remaining: unused } = takePrefix(rest, remaining - 20);
+          const text = rest.slice(0, count);
+          if (text)
+            segments.push({
+              text,
+              sourceId: addSource(chapter, index, text, segment.cfi),
+            });
+          if (count < rest.length) {
+            offset += count;
+            break;
+          }
+          remaining = unused;
+          index++;
+          offset = 0;
+        }
+        const complete = index === raw.length;
+        return {
+          status: "ok",
+          chapterId: key,
+          title: chapter.title,
+          segments,
+          coverage: {
+            scope: "chapter",
+            complete,
+            nextCursor: complete ? undefined : save(key, index, offset),
+          },
+        };
+      },
+    },
+    {
+      name: "read_passage",
+      description:
+        "Read paragraphs around the visible excerpt, selection or a source from this turn. Limited to the same chapter. Some indexed hits have no original paragraph mapping.",
+      parameters: {
+        anchor: {
+          type: "string",
+          description: "'current', 'selection', or a sourceId",
+          required: true,
+        },
+        before: { type: "number", description: "Preceding paragraphs, 0 to 3" },
+        after: { type: "number", description: "Following paragraphs, 0 to 3" },
+      },
+      async execute(args) {
+        const anchor = String(args.anchor);
+        const location = locations.get(anchor);
+        const excerpt =
+          anchor === "selection"
+            ? snapshot?.selection
+            : anchor === "current" && snapshot
+              ? { text: snapshot.surroundingText, cfi: snapshot.currentPosition?.cfi }
+              : null;
+        if (!location && !excerpt?.text) throw new ContentError("ANCHOR_UNAVAILABLE");
+        const doc = await open();
+        const chapter =
+          location?.chapter ?? resolveCurrentChapter(doc.chapters, snapshot?.currentChapter);
+        const raw = await read(doc, chapter.id);
+        const index =
+          location?.index ?? locatePassage(raw, { text: excerpt?.text ?? "", cfi: excerpt?.cfi });
+        const count = (value: unknown) =>
+          typeof value === "number" ? Math.min(3, Math.max(0, Math.floor(value))) : 1;
+        const start = Math.max(0, index - count(args.before));
+        if (takePrefix(raw[index].text, 600).length < raw[index].text.length)
+          throw new ContentError("PARAGRAPH_TOO_LONG");
+        const segments = raw.slice(start, index + count(args.after) + 1).map(({ text, cfi }, i) => {
+          const length = takePrefix(text, 600).length;
+          const part = text.slice(0, length);
+          return {
+            text: part,
+            truncated: length < text.length,
+            sourceId: addSource(chapter, start + i, part, cfi),
+          };
+        });
+        return {
+          status: "ok",
+          chapterId: chapter.id,
+          title: chapter.title,
+          anchorIndex: index - start,
+          segments,
+          coverage: { scope: "passage", complete: false },
+        };
+      },
+    },
+    {
+      name: "search_book",
+      description:
+        "Find relevant passages in the book. Results are excerpts, not complete chapters. Set exact for literal matches in reading order.",
+      parameters: {
+        query: { type: "string", description: "Text or topic to find", required: true },
+        exact: { type: "boolean", description: "Literal phrase in reading order" },
+        cursor,
+      },
+      async execute(args) {
+        const query = String(args.query ?? "").trim();
+        if (!query) throw new ContentError("EMPTY_QUERY");
+        if (options.isVectorized && !args.exact && !args.cursor) {
+          const hits = await search({
+            bookId,
+            query,
+            mode: "hybrid",
+            topK: 5,
+            threshold: 0.3,
+          }).catch(() => []);
+          checkSignal();
+          if (hits.length)
+            return {
+              status: "ok",
+              order: "relevance",
+              results: hits.map(({ chunk }) => ({
+                title: chunk.chapterTitle,
+                text: chunk.content.slice(0, 900),
+                sourceId: sources.add(
+                  bookId,
+                  chunk.chapterTitle,
+                  chunk.chapterIndex,
+                  chunk.content,
+                  chunk.startCfi,
+                ),
+              })),
+            };
+        }
+        const doc = await open();
+        const key = JSON.stringify(["search", query, !!args.exact]);
+        let { index, offset } = resume(key, args.cursor);
+        const terms = args.exact ? [query.toLowerCase()] : query.toLowerCase().split(/\s+/);
+        const results = [];
+        const skipped = [];
+        const end = Math.min(index + 40, doc.chapters.length);
+        for (; index < end; index++, offset = 0) {
+          checkSignal();
+          const chapter = doc.chapters[index];
+          const segments = await doc.read(chapter.id).catch(() => null);
+          checkSignal();
+          if (!segments) {
+            skipped.push(chapter.id);
+            continue;
+          }
+          for (; offset < segments.length; offset++) {
+            const { text, cfi } = segments[offset];
+            const lower = text.toLowerCase();
+            const at = terms.map((term) => lower.indexOf(term)).find((n) => n >= 0);
+            if (at === undefined) continue;
+            const excerpt = text.slice(Math.max(0, at - 250), at + 500);
+            results.push({
+              chapterId: chapter.id,
+              title: chapter.title,
+              text: excerpt,
+              sourceId: addSource(chapter, offset, excerpt, cfi),
+            });
+            if (results.length === 5)
+              return {
+                status: "ok",
+                order: "document",
+                results,
+                skipped,
+                nextCursor: save(key, index, offset + 1),
+              };
+          }
+        }
+        return {
+          status: "ok",
+          order: "document",
+          results,
+          skipped,
+          nextCursor: index < doc.chapters.length ? save(key, index) : undefined,
+        };
+      },
+    },
+  ];
+  return tools.map((tool) => ({
+    ...tool,
+    async execute(args) {
+      try {
+        checkSignal();
+        const result = await tool.execute(args);
+        checkSignal();
+        return result;
+      } catch (error) {
+        const failure =
+          error instanceof ContentError ? error : new ContentError("CONTENT_UNAVAILABLE");
+        return {
+          status: "error",
+          code: failure.code,
+          error: failure.code,
+          retryable: failure.retryable,
+        };
+      }
+    },
+  }));
+}

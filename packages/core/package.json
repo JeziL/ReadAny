@@ -24,6 +24,8 @@
     "./ai/skills/*": "./src/ai/skills/*.ts",
     "./ai/tools": "./src/ai/tools/index.ts",
     "./ai/tools/*": "./src/ai/tools/*.ts",
+    "./book-content": "./src/book-content/index.ts",
+    "./book-content/*": "./src/book-content/*.ts",
     "./rag": "./src/rag/index.ts",
     "./rag/*": "./src/rag/*.ts",
     "./pdf/*": "./src/pdf/*.ts",

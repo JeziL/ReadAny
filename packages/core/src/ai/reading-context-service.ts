@@ -20,7 +20,17 @@ const STORE_DIR = "readany-store";
 const SNAPSHOT_FILE = "reader-context.json";
 
 class ReadingContextService {
-  private context: ReadingContext | null = null;
+  private readonly contexts = new Map<string, ReadingContext>();
+  private activeBook?: string;
+
+  private get context() {
+    return this.activeBook ? (this.contexts.get(this.activeBook) ?? null) : null;
+  }
+
+  private set context(value: ReadingContext | null) {
+    if (value) this.contexts.set(value.bookId, value);
+    this.activeBook = value?.bookId;
+  }
   private listeners: Set<ReadingContextListener> = new Set();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private snapshotWriteQueue: Promise<void> = Promise.resolve();
@@ -32,7 +42,7 @@ class ReadingContextService {
   }
 
   private notify() {
-    this.listeners.forEach((listener) => listener(this.context));
+    for (const listener of this.listeners) listener(this.context);
   }
 
   private debouncedNotify() {
@@ -76,76 +86,63 @@ class ReadingContextService {
     }
   }
 
-  getContext(): ReadingContext | null {
-    return this.context;
+  getContext(bookId?: string): ReadingContext | null {
+    return bookId ? (this.contexts.get(bookId) ?? null) : this.context;
   }
 
   async updateContext(partial: Partial<ReadingContext>): Promise<void> {
-    if (!partial.bookId) {
-      this.context = null;
-      this.notify();
-      this.scheduleSnapshotWrite();
-      return;
-    }
-
-    const now = Date.now();
-
-    if (!this.context || this.context.bookId !== partial.bookId) {
-      const highlights = await getHighlights(partial.bookId);
-      const recentHighlights = highlights.slice(0, 5).map((h) => ({
-        text: h.text,
-        cfi: h.cfi,
-        note: h.note,
-      }));
-
-      this.context = {
-        bookId: partial.bookId,
-        bookTitle: partial.bookTitle || "",
-        currentChapter: partial.currentChapter || { index: 0, title: "", href: "" },
-        currentPosition: partial.currentPosition || { cfi: "", percentage: 0 },
-        surroundingText: partial.surroundingText || "",
-        recentHighlights,
-        operationType: partial.operationType || "reading",
-        timestamp: now,
-      };
-    } else {
-      this.context = {
-        ...this.context,
-        ...partial,
-        timestamp: now,
-      };
-    }
-
+    const { bookId } = partial;
+    if (!bookId) return this.clearContext();
+    const previous = this.contexts.get(bookId);
+    const moved =
+      partial.currentPosition && previous?.currentPosition.cfi !== partial.currentPosition.cfi;
+    const context: ReadingContext = {
+      bookTitle: "",
+      currentChapter: { index: -1, title: "", href: "" },
+      currentPosition: { cfi: "", percentage: 0 },
+      surroundingText: "",
+      recentHighlights: [],
+      operationType: "reading",
+      ...previous,
+      ...(moved
+        ? { selection: undefined, surroundingText: "", operationType: "reading" as const }
+        : {}),
+      ...partial,
+      bookId,
+      timestamp: Date.now(),
+    };
+    // Publish the new location synchronously. A late DB response must never
+    // change which reader is active or replace its current position.
+    this.context = context;
     this.debouncedNotify();
     this.scheduleSnapshotWrite();
+    if (!previous) {
+      const highlights = await getHighlights(bookId).catch(() => []);
+      const latest = this.contexts.get(bookId);
+      if (!latest || latest.recentHighlights !== context.recentHighlights) return;
+      const recentHighlights = highlights
+        .slice(0, 5)
+        .map(({ text, cfi, note }) => ({ text, cfi, note }));
+      this.contexts.set(bookId, { ...latest, recentHighlights });
+      if (this.activeBook === bookId) {
+        this.debouncedNotify();
+        this.scheduleSnapshotWrite();
+      }
+    }
   }
 
-  updateSelection(selection: ReadingContext["selection"]): void {
-    if (!this.context) return;
-
-    this.context = {
-      ...this.context,
+  updateSelection(selection: ReadingContext["selection"], bookId?: string): void {
+    const context = this.getContext(bookId);
+    if (!context) return;
+    void this.updateContext({
+      bookId: context.bookId,
       selection,
       operationType: selection ? "selecting" : "reading",
-      timestamp: Date.now(),
-    };
-
-    this.debouncedNotify();
-    this.scheduleSnapshotWrite();
+    });
   }
 
-  clearSelection(): void {
-    if (!this.context) return;
-
-    this.context = {
-      ...this.context,
-      selection: undefined,
-      operationType: "reading",
-      timestamp: Date.now(),
-    };
-
-    this.debouncedNotify();
-    this.scheduleSnapshotWrite();
+  clearSelection(bookId?: string): void {
+    if (this.getContext(bookId)?.selection) this.updateSelection(undefined, bookId);
   }
 
   updatePosition(position: Partial<ReadingContext["currentPosition"]>): void {
@@ -193,7 +190,11 @@ class ReadingContextService {
     this.scheduleSnapshotWrite();
   }
 
-  clearContext(): void {
+  clearContext(bookId?: string): void {
+    if (bookId) {
+      this.contexts.delete(bookId);
+      if (bookId !== this.activeBook) return;
+    } else this.contexts.clear();
     this.context = null;
     this.notify();
     this.scheduleSnapshotWrite();
@@ -212,6 +213,14 @@ export function useReadingContext(): ReadingContext | null {
   return context;
 }
 
-export function getReadingContextSnapshot(): ReadingContext | null {
-  return readingContextService.getContext();
+export function getReadingContextSnapshot(bookId?: string): ReadingContext | null {
+  const context = readingContextService.getContext(bookId);
+  if (!context) return null;
+  return {
+    ...context,
+    currentChapter: { ...context.currentChapter },
+    currentPosition: { ...context.currentPosition },
+    selection: context.selection && { ...context.selection },
+    recentHighlights: context.recentHighlights.map((h) => ({ ...h })),
+  };
 }

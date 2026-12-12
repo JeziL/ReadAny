@@ -2116,6 +2116,8 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
     const docLoadHandlerRef = useRef(docLoadHandlerImpl);
     docLoadHandlerRef.current = docLoadHandlerImpl;
 
+    useEffect(() => () => readingContextService.clearContext(bookKey), [bookKey]);
+
     // --- Relocate handler ---
     const relocateHandlerImpl = useCallback(
       (event: Event) => {
@@ -2145,87 +2147,18 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
         onRelocate?.(detail);
 
         // Update reading context service
-        if (detail.tocItem?.label && detail.fraction !== undefined) {
-          // Extract visible text from the current page using precise viewport detection
-          let surroundingText = "";
-          try {
-            const renderer = viewRef.current?.renderer;
-            const contents = renderer?.getContents?.();
-            if (contents?.[0]?.doc) {
-              const doc = contents[0].doc as Document;
-              const isPaginated = !renderer.scrolled;
-              const pSize = renderer.size;
-              const pStart = renderer.start;
-
-              if (isPaginated && pSize > 0) {
-                const visibleLeft = pStart - pSize;
-                const visibleRight = pStart;
-                const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
-                  acceptNode: acceptTTSNode,
-                });
-                const visibleTexts: string[] = [];
-                let textNode = walker.nextNode();
-                while (textNode) {
-                  const range = doc.createRange();
-                  range.selectNodeContents(textNode);
-                  const rect = range.getBoundingClientRect();
-                  if (rect.right > visibleLeft && rect.left < visibleRight && rect.width > 0) {
-                    const text = normalizeTTSSegmentText(textNode.nodeValue);
-                    if (text) visibleTexts.push(text);
-                  }
-                  textNode = walker.nextNode();
-                }
-                surroundingText = visibleTexts.join(" ").trim().slice(0, 2000);
-              } else {
-                const win = doc.defaultView;
-                if (win) {
-                  const vw = win.innerWidth;
-                  const vh = win.innerHeight;
-                  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
-                    acceptNode: acceptTTSNode,
-                  });
-                  const visibleTexts: string[] = [];
-                  let textNode = walker.nextNode();
-                  while (textNode) {
-                    const range = doc.createRange();
-                    range.selectNodeContents(textNode);
-                    const rect = range.getBoundingClientRect();
-                    if (
-                      rect.right > 0 &&
-                      rect.left < vw &&
-                      rect.bottom > 0 &&
-                      rect.top < vh &&
-                      rect.width > 0
-                    ) {
-                      const text = normalizeTTSSegmentText(textNode.nodeValue);
-                      if (text) visibleTexts.push(text);
-                    }
-                    textNode = walker.nextNode();
-                  }
-                  surroundingText = visibleTexts.join(" ").trim().slice(0, 2000);
-                }
-              }
-
-              // Fallback: if no visible text detected, use section text
-              if (!surroundingText) {
-                const rawText = doc.body?.textContent || "";
-                surroundingText = normalizeTTSSegmentText(rawText).slice(0, 2000);
-              }
-            }
-          } catch {
-            // Ignore extraction errors
-          }
-
+        if (detail.section || detail.tocItem || detail.cfi) {
+          const surroundingText = detail.range?.toString().trim().slice(0, 2000) || "";
           readingContextService.updateContext({
             bookId: bookKey,
             currentChapter: {
-              index: detail.section?.current ?? 0,
-              title: detail.tocItem.label,
-              href: detail.tocItem.href || "",
+              index: detail.section?.current ?? -1,
+              title: detail.tocItem?.label || "",
+              href: detail.tocItem?.href || "",
             },
             currentPosition: {
               cfi: detail.cfi || "",
-              percentage: detail.fraction * 100,
+              percentage: (detail.fraction ?? 0) * 100,
             },
             surroundingText,
           });
@@ -2688,6 +2621,7 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
         };
 
         const handleSelectionChange = () => {
+          if (doc.getSelection()?.isCollapsed) readingContextService.clearSelection(bookKey);
           if (!supportsCrossPageSelection()) return;
 
           const view = viewRef.current;
@@ -2824,17 +2758,20 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
 
         // Update reading context service with selection
         if (cfi && chapterIndex !== undefined) {
-          readingContextService.updateSelection({
-            text,
-            cfi,
-            chapterIndex,
-            chapterTitle: "", // Will be filled by relocate handler
-          });
+          readingContextService.updateSelection(
+            {
+              text,
+              cfi,
+              chapterIndex,
+              chapterTitle: readingContextService.getContext(bookKey)?.currentChapter.title || "",
+            },
+            bookKey,
+          );
         }
 
         return { text, cfi, chapterIndex, rects: offsetRects, range };
       },
-      [],
+      [bookKey],
     );
 
     // Bind foliate events (use viewReady state to ensure re-bind after view creation)

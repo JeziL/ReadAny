@@ -1,4 +1,3 @@
-import i18n from "i18next";
 /**
  * AI Streaming service — handles streaming chat completions
  * Uses LangGraph reading agent for unified model support with tool calling.
@@ -6,9 +5,9 @@ import i18n from "i18next";
  */
 import type { AIConfig, Book, SemanticContext, Skill, Thread } from "../types";
 import { streamReadingAgent } from "./agents/reading-agent";
+import type { ReadingAgentOptions } from "./agents/reading-agent";
 import { processMessages } from "./message-pipeline";
 import { getToolResultError } from "./tool-result";
-import type { ToolDefinition } from "./tools/tool-types";
 
 export interface StreamingOptions {
   thread: Thread;
@@ -20,12 +19,8 @@ export interface StreamingOptions {
   aiConfig: AIConfig;
   deepThinking?: boolean;
   spoilerFree?: boolean;
-  /** Injected tool provider */
-  getAvailableTools: (options: {
-    bookId: string | null;
-    isVectorized: boolean;
-    enabledSkills: Skill[];
-  }) => ToolDefinition[];
+  getAvailableTools: ReadingAgentOptions["getAvailableTools"];
+  snapshot?: ReadingAgentOptions["snapshot"];
   onToken: (token: string) => void;
   onComplete: (
     fullText: string,
@@ -46,8 +41,8 @@ export interface StreamingOptions {
     }>,
   ) => void;
   onError: (error: Error) => void;
-  onToolCall?: (toolName: string, args: Record<string, unknown>) => void;
-  onToolResult?: (toolName: string, result: unknown) => void;
+  onToolCall?: (toolName: string, args: Record<string, unknown>, callId: string) => void;
+  onToolResult?: (toolName: string, result: unknown, callId: string) => void;
   onReasoning?: (
     content: string,
     type?: "thinking" | "planning" | "analyzing" | "deciding",
@@ -64,25 +59,18 @@ export interface StreamingOptions {
 }
 
 export class StreamingChat {
-  private abortController: AbortController | null = null;
+  private abortController = new AbortController();
 
   async stream(options: StreamingOptions): Promise<void> {
-    this.abortController = new AbortController();
     const signal = this.abortController.signal;
+    if (signal.aborted) {
+      options.onAbort?.("");
+      return;
+    }
 
-    const { messages } = processMessages(
-      options.thread,
-      {
-        book: options.book,
-        bookId: options.book?.id || options.bookId || options.thread.bookId || null,
-        semanticContext: options.semanticContext,
-        enabledSkills: options.enabledSkills,
-        isVectorized: options.isVectorized,
-        userLanguage: i18n.language || options.book?.meta.language || "en",
-        memorySummary: options.thread.memorySummary,
-      },
-      { slidingWindowSize: options.aiConfig.slidingWindowSize },
-    );
+    const { messages } = processMessages(options.thread, {
+      slidingWindowSize: options.spoilerFree ? 1 : options.aiConfig.slidingWindowSize,
+    });
 
     const userInput = messages[messages.length - 1]?.content || "";
     const history = messages.slice(0, -1).map((m) => ({
@@ -94,6 +82,7 @@ export class StreamingChat {
     try {
       let fullText = "";
       const toolCalls: Array<{
+        callId: string;
         name: string;
         args: Record<string, unknown>;
         result?: unknown;
@@ -105,6 +94,7 @@ export class StreamingChat {
           aiConfig: options.aiConfig,
           book: options.book,
           bookId: options.book?.id || options.bookId || options.thread.bookId || null,
+          snapshot: options.snapshot,
           semanticContext: options.semanticContext,
           enabledSkills: options.enabledSkills,
           isVectorized: options.isVectorized,
@@ -161,15 +151,13 @@ export class StreamingChat {
             break;
 
           case "tool_call":
-            options.onToolCall?.(event.name, event.args);
-            toolCalls.push({ name: event.name, args: event.args });
+            options.onToolCall?.(event.name, event.args, event.callId);
+            toolCalls.push({ callId: event.callId, name: event.name, args: event.args });
             break;
 
           case "tool_result": {
-            options.onToolResult?.(event.name, event.result);
-            const existingTc = [...toolCalls]
-              .reverse()
-              .find((tc) => tc.name === event.name && tc.result === undefined);
+            options.onToolResult?.(event.name, event.result, event.callId);
+            const existingTc = toolCalls.find((tc) => tc.callId === event.callId);
             if (existingTc) {
               existingTc.result = event.result;
               existingTc.error = getToolResultError(event.result) || undefined;

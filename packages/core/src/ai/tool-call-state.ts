@@ -18,12 +18,14 @@ export function applyToolResultToParts(
   name: string,
   result: unknown,
   now = Date.now(),
+  callId?: string,
 ): ToolCallPart | null {
   const part = [...parts]
     .reverse()
     .find(
       (p) =>
         p.type === "tool_call" &&
+        (callId === undefined || p.id === callId) &&
         (p as ToolCallPart).name === name &&
         (p as ToolCallPart).result === undefined,
     ) as ToolCallPart | undefined;
@@ -33,9 +35,9 @@ export function applyToolResultToParts(
   part.result = result;
   const notice =
     result && typeof result === "object"
-      ? ((result as Record<string, unknown>).attemptLimitReached
-          ? (result as Record<string, unknown>).notice
-          : undefined)
+      ? (result as Record<string, unknown>).attemptLimitReached
+        ? (result as Record<string, unknown>).notice
+        : undefined
       : undefined;
   if (typeof notice === "string" && notice.trim()) {
     part.status = "completed";
@@ -71,4 +73,15 @@ export function markRunningToolCallPartsAsError(
     (part as ToolCallPart).error = errorMessage;
     part.updatedAt = now;
   }
+}
+
+/** Only show coverage when a chapter read supplied it, including in restored chats. */
+export function getChapterReadLabel(part: ToolCallPart) {
+  if (part.name !== "read_chapter" || part.status !== "completed") return;
+  const result = part.result as { title?: unknown; coverage?: { complete?: unknown } } | null;
+  if (typeof result?.title !== "string" || typeof result.coverage?.complete !== "boolean") return;
+  return {
+    key: result.coverage.complete ? "toolLabels.chapterComplete" : "toolLabels.chapterPartial",
+    title: result.title,
+  };
 }

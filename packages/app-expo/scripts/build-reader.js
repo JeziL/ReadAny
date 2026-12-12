@@ -85,6 +85,8 @@ async function buildReader() {
       stdin: {
         contents: `
           import { installReadAnyJustifiedText } from "${CORE_READER.replace(/\\/g, "/")}/justified-text";
+          import { openFoliateDocument } from "../book-content/foliate";
+          globalThis.openFoliateDocument = openFoliateDocument;
           installReadAnyJustifiedText(globalThis);
         `,
         resolveDir: path.resolve(__dirname, "../../core/src/reader"),

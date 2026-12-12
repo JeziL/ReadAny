@@ -235,7 +235,16 @@ export function ChatPage() {
   const books = useLibraryStore((s) => s.books);
 
   // /chats page should only use general threads - always pass undefined for bookId
-  const { isStreaming, currentMessage, currentStep, sendMessage, stopStream } = useStreamingChat();
+  const { isStreaming, currentMessage, currentStep, sendMessage, stopStream } = useStreamingChat({
+    confirmChange: async (name, changes) =>
+      window.confirm(
+        [
+          t("chat.confirmLibraryChange"),
+          t(`toolLabels.${name}`),
+          JSON.stringify(changes, null, 2),
+        ].join("\n\n"),
+      ),
+  });
 
   const [showThreads, setShowThreads] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);

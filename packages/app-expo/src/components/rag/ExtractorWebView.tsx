@@ -1,3 +1,4 @@
+import { ContentError, type Chapter, type Segment } from "@readany/core/book-content";
 import type { ChapterData } from "@readany/core/rag";
 import { Asset } from "expo-asset";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -27,7 +28,14 @@ function isPDFMimeType(mimeType: string) {
   return mimeType.split(";")[0]?.trim().toLowerCase() === "application/pdf";
 }
 
+interface ContentRequest {
+  documentId: string;
+  chapterId?: string;
+  base64?: string;
+}
+
 export interface ExtractorRef {
+  readContent: (request: ContentRequest) => Promise<Chapter[] | Segment[]>;
   extractChapters: (base64BookData: string, mimeType?: string) => Promise<ChapterData[]>;
 }
 
@@ -43,10 +51,21 @@ export const ExtractorWebView = forwardRef<ExtractorRef>((_, ref) => {
   const [ready, setReady] = useState(false);
 
   // Pending extraction requests
+  const nextRequest = useRef(0);
+  const contentRequests = useRef(
+    new Map<
+      number,
+      {
+        settle: (data: Chapter[] | Segment[], error?: string) => void;
+        send: () => void;
+      }
+    >(),
+  );
   const pendingRequests = useRef<PendingExtraction[]>([]);
 
   useEffect(() => {
     return () => {
+      for (const pending of contentRequests.current.values()) pending.settle([], "DOCUMENT_CLOSED");
       for (const pending of pendingRequests.current) {
         clearTimeout(pending.timeoutId);
         pending.reject(new Error("Extractor WebView unmounted"));
@@ -75,6 +94,8 @@ export const ExtractorWebView = forwardRef<ExtractorRef>((_, ref) => {
       const msg = JSON.parse(event.nativeEvent.data);
       if (msg.type === "ready") {
         setReady(true);
+      } else if (msg.type === "bookContent") {
+        contentRequests.current.get(msg.requestId)?.settle(msg.data, msg.error);
       } else if (msg.type === "loaded") {
         // Trigger extraction once the book is fully loaded
         webViewRef.current?.injectJavaScript(`
@@ -110,7 +131,40 @@ export const ExtractorWebView = forwardRef<ExtractorRef>((_, ref) => {
     }
   }, []);
 
+  useEffect(() => {
+    if (ready) for (const request of contentRequests.current.values()) request.send();
+  }, [ready]);
+
   useImperativeHandle(ref, () => ({
+    readContent: (request) =>
+      new Promise<Chapter[] | Segment[]>((resolve, reject) => {
+        const requestId = ++nextRequest.current;
+        const timer = setTimeout(() => {
+          contentRequests.current.delete(requestId);
+          reject(new ContentError("TIMEOUT", true));
+        }, EXTRACTION_TIMEOUT_MS);
+        const send = () => {
+          const data = JSON.stringify({
+            type: "readBookContent",
+            fileName: "book.epub",
+            requestId,
+            ...request,
+          });
+          webViewRef.current?.injectJavaScript(
+            `window.postMessage(${JSON.stringify(data)}, "*"); true;`,
+          );
+        };
+        contentRequests.current.set(requestId, {
+          send,
+          settle(data, error) {
+            clearTimeout(timer);
+            contentRequests.current.delete(requestId);
+            if (error) reject(new ContentError(error));
+            else resolve(data);
+          },
+        });
+        if (ready) send();
+      }),
     extractChapters: (base64BookData: string, mimeType = "application/epub+zip") => {
       return new Promise<ChapterData[]>((resolve, reject) => {
         if (!ready || !webViewRef.current) {

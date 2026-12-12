@@ -332,7 +332,171 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
     };
   }
 
+  // ../core/src/book-content/index.ts
+  var ContentError = class extends Error {
+    constructor(code, retryable = false) {
+      super(code);
+      this.code = code;
+      this.retryable = retryable;
+    }
+  };
+
+  // ../core/src/book-content/foliate.ts
+  function decode(value) {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  }
+  function buildChapters(sections, toc) {
+    const spine = new Map(sections.map((s, i) => [decode(s.href || s.id), i]));
+    const anchors = [];
+    function visit(items, path) {
+      for (const item of items) {
+        const title = item.label?.trim() || "";
+        if (item.href) {
+          const [file, fragment] = item.href.split("#");
+          const index = spine.get(decode(file));
+          if (index !== void 0) {
+            anchors.push({
+              title: title || file,
+              href: item.href,
+              path,
+              from: { index, fragment: fragment && decode(fragment) }
+            });
+          }
+        }
+        if (item.subitems) visit(item.subitems, title ? [...path, title] : path);
+      }
+    }
+    visit(toc, []);
+    anchors.sort((a, b) => a.from.index - b.from.index);
+    const prefix = sections.slice(0, anchors[0]?.from.index ?? sections.length).map((s, index) => ({
+      from: { index },
+      path: [],
+      title: `Section ${index + 1}`,
+      href: s.href || s.id
+    }));
+    anchors.unshift(...prefix);
+    return anchors.map((anchor, i) => {
+      let next = i + 1;
+      while (next < anchors.length && anchors[next].path.length > anchor.path.length) next++;
+      const until = anchors[next]?.from ?? { index: sections.length };
+      const end = until.index - (until.fragment ? 0 : 1);
+      return { ...anchor, id: `ch_${i + 1}`, start: anchor.from.index, end, until };
+    });
+  }
+  var blocks = /* @__PURE__ */ new Set([
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "li",
+    "blockquote",
+    "dd",
+    "dt",
+    "figcaption",
+    "pre",
+    "td",
+    "th",
+    "div",
+    "br"
+  ]);
+  var ignored = /* @__PURE__ */ new Set(["script", "style", "noscript", "rt", "rp"]);
+  function readRange(doc, from, until, toCfi) {
+    const body = doc.body ?? doc.getElementsByTagName("body")[0];
+    if (!body) throw new ContentError("NO_TEXT_LAYER");
+    const segments = [];
+    let active = !from;
+    let ended = false;
+    let start;
+    let last;
+    let text = "";
+    function flush() {
+      if (start && last && text.trim()) {
+        let cfi;
+        if (doc.createRange) {
+          const range = doc.createRange();
+          range.setStart(start, 0);
+          range.setEnd(last, last.length);
+          cfi = toCfi(range);
+        }
+        segments.push({ text: text.trim(), cfi });
+      }
+      start = void 0;
+      last = void 0;
+      text = "";
+    }
+    function walk(element) {
+      const id = element.getAttribute("id") || element.getAttribute("name");
+      if (until && id === until) {
+        ended = true;
+        return;
+      }
+      if (from && id === from) active = true;
+      const tag = element.localName.toLowerCase();
+      if (ignored.has(tag) || element.hasAttribute("hidden")) return;
+      const block = blocks.has(tag);
+      if (block) flush();
+      for (let node = element.firstChild; node && !ended; node = node.nextSibling) {
+        if (node.nodeType === 1) walk(node);
+        else if (active && (node.nodeType === 3 || node.nodeType === 4)) {
+          start ?? (start = node);
+          last = node;
+          text += node.nodeValue ?? "";
+        }
+      }
+      if (block) flush();
+    }
+    walk(body);
+    if (!active || until && !ended) throw new ContentError("MISSING_ANCHOR");
+    flush();
+    return segments;
+  }
+  function openFoliateDocument(book, cfi) {
+    const sections = book.sections ?? [];
+    const entries = buildChapters(sections, book.toc ?? []);
+    return {
+      chapters: entries.map(({ id, title, href, path, start, end }) => ({
+        id,
+        title,
+        href,
+        path,
+        start,
+        end
+      })),
+      async read(chapterId) {
+        const entry = entries.find((e) => e.id === chapterId);
+        if (!entry) throw new ContentError("CHAPTER_NOT_FOUND");
+        const result = [];
+        for (let i = entry.start; i <= entry.end; i++) {
+          const section = sections[i];
+          const doc = await section.createDocument();
+          const segments = readRange(
+            doc,
+            i === entry.start ? entry.from.fragment : void 0,
+            i === entry.until.index ? entry.until.fragment : void 0,
+            (range) => {
+              try {
+                if (section.cfi) return cfi.joinIndir(section.cfi, cfi.fromRange(range));
+              } catch {
+              }
+            }
+          );
+          result.push(...segments);
+        }
+        if (!result.length) throw new ContentError("NO_TEXT_LAYER");
+        return result;
+      }
+    };
+  }
+
   // ../core/src/reader/justified-text-entry.ts
+  globalThis.openFoliateDocument = openFoliateDocument;
   installReadAnyJustifiedText(globalThis);
 })();
 
@@ -1474,8 +1638,32 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
       }
     });
 
+    // Extraction owns a separate document from the rendered/vectorized book.
+    let readingDocument = null;
+    async function readBookContent(msg) {
+      const { requestId, documentId, chapterId } = msg;
+      try {
+        if (msg.base64) {
+          const book = await window.makeBook(await createBookFileFromMessage(msg));
+          readingDocument = { id: documentId, doc: window.openFoliateDocument(book, window.CFI) };
+        }
+        if (readingDocument?.id !== documentId) {
+          postToRN('bookContent', { requestId, error: 'DOCUMENT_CLOSED' });
+          return;
+        }
+        const doc = readingDocument.doc;
+        const data = chapterId ? await doc.read(chapterId) : doc.chapters;
+        postToRN('bookContent', { requestId, data });
+      } catch (error) {
+        postToRN('bookContent', { requestId, error: error.code || 'CONTENT_UNAVAILABLE' });
+      }
+    }
+
     async function handleCommand(msg) {
       switch (msg.type) {
+        case 'readBookContent':
+          await readBookContent(msg);
+          break;
         case 'openBook':
           await openBook(msg);
           break;
@@ -1788,6 +1976,7 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
               }
             : null;
           postToRN('relocate', {
+            textSnippet: detail.range?.toString().trim().slice(0, 2000) || '',
             fraction: detail.fraction,
             section: { current: currentSectionIndex, total: relocatedSectionTotal },
             location: detail.location,

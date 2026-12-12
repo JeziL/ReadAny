@@ -1,5 +1,6 @@
 {
   "chat": {
+    "confirmLibraryChange": "允许 AI 修改书库吗？",
     "history": "历史记录",
     "newChat": "新对话",
     "noConversations": "暂无对话",
@@ -78,6 +79,12 @@
     "aborted": "用户取消了生成"
   },
   "toolLabels": {
+    "tagBooks": "为书籍添加标签",
+    "manageBookGroups": "管理书籍分组",
+    "manageBookTags": "管理书籍标签",
+    "updateBookMetadata": "更新书籍信息",
+    "chapterComplete": "已读完整章 · {{title}}",
+    "chapterPartial": "已读部分内容 · {{title}}",
     "ragSearch": "搜索书籍内容",
     "ragToc": "获取章节列表",
     "ragContext": "读取章节上下文",

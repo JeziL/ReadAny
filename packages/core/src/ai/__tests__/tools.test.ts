@@ -64,6 +64,25 @@ import { search } from "../../rag/search";
 import { loadFromFS } from "../../stores/persist";
 import { setFallbackContentProvider } from "../fallback-content-service";
 import { getAvailableTools } from "../tools";
+import {
+  createAnalyzeArgumentsTool,
+  createCompareSectionsTool,
+  createExtractEntitiesTool,
+  createFindQuotesTool,
+  createSummarizeTool,
+} from "../tools/analysis-tools";
+import { createAddCitationTool, createGetAnnotationsTool } from "../tools/annotation-tools";
+import {
+  createFallbackResolveChapterReferenceTool,
+  createFallbackSearchTool,
+  createFallbackTocTool,
+} from "../tools/fallback-content-tools";
+import {
+  createRagContextTool,
+  createRagSearchTool,
+  createRagTocTool,
+  createResolveChapterReferenceTool,
+} from "../tools/rag-tools";
 
 afterEach(() => {
   setFallbackContentProvider(null);
@@ -129,49 +148,60 @@ describe("getAvailableTools", () => {
     expect(names).toContain("getSkills");
     expect(names).toContain("mindmap");
     expect(names).toContain("classifyBooks");
-    expect(names).toContain("tagBooks");
-    expect(names).toContain("manageBookTags");
-    expect(names).toContain("updateBookMetadata");
-    expect(names).toContain("manageBookGroups");
+    for (const name of ["tagBooks", "manageBookTags", "updateBookMetadata", "manageBookGroups"]) {
+      expect(names).not.toContain(name);
+    }
     // Should NOT have book-specific tools
     expect(names).not.toContain("ragSearch");
     expect(names).not.toContain("getAnnotations");
   });
 
-  it("should register fallback exploration tools for non-vectorized books", () => {
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: false, enabledSkills: [] });
-    const names = tools.map((t) => t.name);
-
-    expect(names).toContain("fallbackToc");
-    expect(names).toContain("fallbackSearch");
-    expect(names).toContain("fallbackChapterContext");
-    expect(names).toContain("resolveChapterReference");
-    expect(names).not.toContain("ragSearch");
+  it("keeps book retrieval and annotations out of spoiler-protected turns", () => {
+    const tools = getAvailableTools({
+      bookId: "a",
+      isVectorized: true,
+      enabledSkills: [],
+      spoilerFree: true,
+      confirmChange: async () => true,
+    });
+    expect(tools.map((tool) => tool.name)).toEqual(["mindmap", "getSkills"]);
   });
 
-  it("should include annotations and validated citations for non-vectorized books", () => {
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: false, enabledSkills: [] });
-    const names = tools.map((t) => t.name);
-    expect(names).toContain("getAnnotations");
-    expect(names).toContain("addCitation");
-    // No RAG tools without vectorization
-    expect(names).not.toContain("ragSearch");
+  it("binds one read-only tool set to a book independently of the index", () => {
+    const names = (isVectorized: boolean) =>
+      getAvailableTools({ bookId: "book-1", isVectorized, enabledSkills: [] }).map(
+        (tool) => tool.name,
+      );
+    expect(names(true)).toEqual(names(false));
+    expect(names(true)).toContain("read_chapter");
+    expect(names(true)).toContain("getAnnotations");
+    expect(names(true)).not.toContain("updateBookMetadata");
   });
 
-  it("should include RAG and analysis tools when bookId + isVectorized", () => {
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const names = tools.map((t) => t.name);
-    expect(names).toContain("ragSearch");
-    expect(names).toContain("ragToc");
-    expect(names).toContain("ragContext");
-    expect(names).toContain("resolveChapterReference");
-    expect(names).toContain("summarize");
-    expect(names).toContain("extractEntities");
-    expect(names).toContain("analyzeArguments");
-    expect(names).toContain("findQuotes");
-    expect(names).toContain("compareSections");
-    expect(names).toContain("getAnnotations");
-    expect(names).toContain("addCitation");
+  it("requires explicit confirmation and checks cancellation before mutating a library", async () => {
+    const controller = new AbortController();
+    const confirmChange = vi.fn(async () => {
+      controller.abort();
+      return true;
+    });
+    const args = { action: "delete", groupId: "g1", reasoning: "not part of the change" };
+    for (const confirm of [async () => false, confirmChange]) {
+      const tools = getAvailableTools({
+        bookId: null,
+        isVectorized: false,
+        enabledSkills: [],
+        confirmChange: confirm,
+        signal: controller.signal,
+      });
+      await expect(findTool(tools, "manageBookGroups").execute(args)).resolves.toHaveProperty(
+        "error",
+      );
+    }
+    expect(confirmChange).toHaveBeenCalledWith("manageBookGroups", {
+      action: "delete",
+      groupId: "g1",
+    });
+    expect(deleteGroup).not.toHaveBeenCalled();
   });
 
   it("should include custom skill tools", () => {
@@ -281,8 +311,7 @@ describe("ragToc tool", () => {
       makeChunk({ chapterIndex: 2, chapterTitle: "Chapter 2" }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "ragToc");
+    const tool = createRagTocTool("book-1");
     const result = (await tool.execute({})) as any;
 
     expect(result.totalChapters).toBe(3);
@@ -309,8 +338,7 @@ describe("ragToc tool", () => {
       ) as any,
     );
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "ragToc");
+    const tool = createRagTocTool("book-1");
     const result = (await tool.execute({})) as any;
 
     expect(result.totalChapters).toBe(30);
@@ -335,8 +363,7 @@ describe("ragToc tool", () => {
       },
     });
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "ragToc");
+    const tool = createRagTocTool("book-1");
     const result = (await tool.execute({})) as any;
 
     expect(result.source).toBe("original-file");
@@ -369,8 +396,7 @@ describe("ragToc tool", () => {
       },
     });
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "ragToc");
+    const tool = createRagTocTool("book-1");
     const result = (await tool.execute({})) as any;
 
     expect(result.source).toBe("vector-index");
@@ -407,8 +433,7 @@ describe("resolveChapterReference tool", () => {
       }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "resolveChapterReference");
+    const tool = createResolveChapterReferenceTool("book-1");
     const result = (await tool.execute({ query: "245章讲了什么" })) as any;
 
     expect(result.matched).toBe(true);
@@ -438,8 +463,7 @@ describe("ragSearch tool", () => {
     }));
     vi.mocked(search).mockResolvedValue(results as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "ragSearch");
+    const tool = createRagSearchTool("book-1");
     const result = (await tool.execute({ query: "test" })) as any;
 
     // Should have stopped before all 200 results
@@ -451,8 +475,7 @@ describe("ragSearch tool", () => {
   it("should pass search parameters correctly", async () => {
     vi.mocked(search).mockResolvedValue([]);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "ragSearch");
+    const tool = createRagSearchTool("book-1");
     await tool.execute({ query: "machine learning", mode: "vector", topK: 10 });
 
     expect(search).toHaveBeenCalledWith({
@@ -478,8 +501,7 @@ describe("ragContext tool", () => {
       makeChunk({ chapterIndex: 1, content: "Other chapter" }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "ragContext");
+    const tool = createRagContextTool("book-1");
     const result = (await tool.execute({ chapterIndex: 0 })) as any;
 
     expect(result.chapterIndex).toBe(0);
@@ -497,8 +519,7 @@ describe("ragContext tool", () => {
     );
     vi.mocked(getChunks).mockResolvedValue(bigChunks as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "ragContext");
+    const tool = createRagContextTool("book-1");
     const result = (await tool.execute({ chapterIndex: 0, range: 2 })) as any;
 
     expect(result.totalTokens).toBeLessThanOrEqual(3000);
@@ -518,8 +539,7 @@ describe("summarize tool", () => {
       makeChunk({ chapterIndex: 2, chapterTitle: "Ch 2", content: "Content of chapter 2" }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "summarize");
+    const tool = createSummarizeTool("book-1");
     const result = (await tool.execute({ scope: "chapter", chapterIndex: 1 })) as any;
 
     expect(result.scope).toBe("chapter");
@@ -532,8 +552,7 @@ describe("summarize tool", () => {
       makeChunk({ chapterIndex: 0, content: "Content" }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "summarize");
+    const tool = createSummarizeTool("book-1");
     const result = (await tool.execute({ scope: "chapter", chapterIndex: 99 })) as any;
 
     expect(result.error).toContain("not found");
@@ -545,8 +564,7 @@ describe("summarize tool", () => {
       makeChunk({ chapterIndex: 1, chapterTitle: "Ch 1", content: "Ch 1 content" }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "summarize");
+    const tool = createSummarizeTool("book-1");
     const result = (await tool.execute({ scope: "book" })) as any;
 
     expect(result.scope).toBe("book");
@@ -557,8 +575,7 @@ describe("summarize tool", () => {
   it("should return error for invalid scope", async () => {
     vi.mocked(getChunks).mockResolvedValue([] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "summarize");
+    const tool = createSummarizeTool("book-1");
     const result = (await tool.execute({ scope: "invalid" })) as any;
 
     expect(result.error).toBeDefined();
@@ -577,8 +594,7 @@ describe("extractEntities tool", () => {
       makeChunk({ chapterIndex: 1, chapterTitle: "Ch 1", content: "Charlie arrived" }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "extractEntities");
+    const tool = createExtractEntitiesTool("book-1");
     const result = (await tool.execute({ chapterIndex: 0, entityType: "characters" })) as any;
 
     expect(result.content).toContain("Alice met Bob");
@@ -589,8 +605,7 @@ describe("extractEntities tool", () => {
   it("should return error when no content found", async () => {
     vi.mocked(getChunks).mockResolvedValue([] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "extractEntities");
+    const tool = createExtractEntitiesTool("book-1");
     const result = (await tool.execute({ chapterIndex: 99 })) as any;
 
     expect(result.error).toBe("No content found");
@@ -602,8 +617,7 @@ describe("extractEntities tool", () => {
       makeChunk({ chapterIndex: 1, chapterTitle: "Ch 1", content: "Content 1" }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "extractEntities");
+    const tool = createExtractEntitiesTool("book-1");
     const result = (await tool.execute({ entityType: "all" })) as any;
 
     expect(result.content).toContain("Content 0");
@@ -622,8 +636,7 @@ describe("analyzeArguments tool", () => {
       makeChunk({ chapterIndex: 0, content: "The author argues..." }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "analyzeArguments");
+    const tool = createAnalyzeArgumentsTool("book-1");
     const result = (await tool.execute({ chapterIndex: 0, focusType: "main" })) as any;
 
     expect(result.focusType).toBe("main");
@@ -634,8 +647,7 @@ describe("analyzeArguments tool", () => {
   it("should return error for empty content", async () => {
     vi.mocked(getChunks).mockResolvedValue([] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "analyzeArguments");
+    const tool = createAnalyzeArgumentsTool("book-1");
     const result = (await tool.execute({ chapterIndex: 99 })) as any;
 
     expect(result.error).toBe("No content found");
@@ -654,8 +666,7 @@ describe("findQuotes tool", () => {
       makeChunk({ chapterIndex: 0, content: "Another great passage." }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "findQuotes");
+    const tool = createFindQuotesTool("book-1");
     const result = (await tool.execute({ quoteType: "beautiful", maxQuotes: 3 })) as any;
 
     expect(result.quoteType).toBe("beautiful");
@@ -677,8 +688,7 @@ describe("compareSections tool", () => {
       makeChunk({ chapterIndex: 1, chapterTitle: "Conclusion", content: "Conclusion content" }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "compareSections");
+    const tool = createCompareSectionsTool("book-1");
     const result = (await tool.execute({
       chapterIndex1: 0,
       chapterIndex2: 1,
@@ -695,8 +705,7 @@ describe("compareSections tool", () => {
       makeChunk({ chapterIndex: 0, content: "Content" }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "compareSections");
+    const tool = createCompareSectionsTool("book-1");
     const result = (await tool.execute({ chapterIndex1: 0, chapterIndex2: 99 })) as any;
 
     expect(result.error).toBe("One or both chapters not found");
@@ -744,8 +753,7 @@ describe("fallback content tools", () => {
       })),
     );
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "fallbackToc");
+    const tool = createFallbackTocTool("book-1");
     const result = (await tool.execute({})) as any;
 
     expect(result.totalChapters).toBe(30);
@@ -760,8 +768,7 @@ describe("fallback content tools", () => {
       { index: 244, title: "Section 245", content: "第245章 交锋\n\n正文", segments: [] },
     ]);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "resolveChapterReference");
+    const tool = createFallbackResolveChapterReferenceTool("book-1");
     const result = (await tool.execute({ query: "第245章" })) as any;
 
     expect(result.matched).toBe(true);
@@ -771,8 +778,7 @@ describe("fallback content tools", () => {
   it("returns a segment CFI for fallback search matches", async () => {
     registerFallbackChapters();
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "fallbackSearch");
+    const tool = createFallbackSearchTool("book-1");
     const result = (await tool.execute({ query: "target passage", topK: 1 })) as any;
 
     expect(result.results[0].chapterTitle).toBe("Chapter 1");
@@ -784,8 +790,7 @@ describe("fallback content tools", () => {
     registerFallbackChapters();
     vi.mocked(getChunks).mockResolvedValue([]);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "addCitation");
+    const tool = createAddCitationTool("book-1");
     const result = (await tool.execute({
       citationIndex: 1,
       chapterTitle: "Chapter 1",
@@ -816,8 +821,7 @@ describe("fallback content tools", () => {
     ]);
     vi.mocked(getChunks).mockResolvedValue([]);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "addCitation");
+    const tool = createAddCitationTool("book-1");
     const result = (await tool.execute({
       citationIndex: 1,
       chapterTitle: "重游泰国",
@@ -836,8 +840,7 @@ describe("fallback content tools", () => {
     registerFallbackChapters();
     vi.mocked(getChunks).mockResolvedValue([]);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "addCitation");
+    const tool = createAddCitationTool("book-1");
     const result = (await tool.execute({
       citationIndex: 1,
       chapterTitle: "Chapter 1",
@@ -865,8 +868,7 @@ describe("getAnnotations tool", () => {
       { title: "Note 1", content: "Note content", chapterTitle: "Ch 1" },
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "getAnnotations");
+    const tool = createGetAnnotationsTool("book-1");
     const result = (await tool.execute({ type: "all" })) as any;
 
     expect(result.highlights).toHaveLength(1);
@@ -880,8 +882,7 @@ describe("getAnnotations tool", () => {
       { text: "Highlight", chapterTitle: "Ch 1", color: "blue" },
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "getAnnotations");
+    const tool = createGetAnnotationsTool("book-1");
     const result = (await tool.execute({ type: "highlights" })) as any;
 
     expect(result.highlights).toHaveLength(1);
@@ -893,8 +894,7 @@ describe("getAnnotations tool", () => {
       { title: "My Note", content: "Content", chapterTitle: "Ch 1" },
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "getAnnotations");
+    const tool = createGetAnnotationsTool("book-1");
     const result = (await tool.execute({ type: "notes" })) as any;
 
     expect(result.notes).toHaveLength(1);
@@ -919,8 +919,7 @@ describe("addCitation tool", () => {
       }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "addCitation");
+    const tool = createAddCitationTool("book-1");
     const result = (await tool.execute({
       citationIndex: 1,
       chapterTitle: "Chapter 1",
@@ -939,8 +938,7 @@ describe("addCitation tool", () => {
   it("should fallback to AI-provided CFI when refinement fails", async () => {
     vi.mocked(getChunks).mockRejectedValue(new Error("DB error"));
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "addCitation");
+    const tool = createAddCitationTool("book-1");
     const result = (await tool.execute({
       citationIndex: 1,
       chapterTitle: "Chapter 1",
@@ -965,8 +963,7 @@ describe("addCitation tool", () => {
       }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: "book-1", isVectorized: true, enabledSkills: [] });
-    const tool = findTool(tools, "addCitation");
+    const tool = createAddCitationTool("book-1");
     const result = (await tool.execute({
       citationIndex: 1,
       chapterTitle: "Ch 1",
@@ -1115,7 +1112,12 @@ describe("tagBooks tool", () => {
     vi.mocked(getBook).mockResolvedValue(makeBook({ id: "b1", tags: ["existing"] }) as any);
     vi.mocked(updateBook).mockResolvedValue(undefined);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "tagBooks");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1132,7 +1134,12 @@ describe("tagBooks tool", () => {
   it("should handle book not found", async () => {
     vi.mocked(getBook).mockResolvedValue(null as any);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "tagBooks");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1154,7 +1161,12 @@ describe("updateBookMetadata tool", () => {
     vi.mocked(getBook).mockResolvedValue(makeBook({ id: "b1", tags: ["old"] }) as any);
     vi.mocked(updateBook).mockResolvedValue(undefined);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "updateBookMetadata");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1192,7 +1204,12 @@ describe("updateBookMetadata tool", () => {
     ] as any);
     vi.mocked(updateBook).mockResolvedValue(undefined);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "updateBookMetadata");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1208,7 +1225,12 @@ describe("updateBookMetadata tool", () => {
     vi.mocked(getBook).mockResolvedValue(makeBook({ id: "b1" }) as any);
     vi.mocked(getGroups).mockResolvedValue([] as any);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "updateBookMetadata");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1237,7 +1259,12 @@ describe("manageBookGroups tool", () => {
       makeBook({ id: "b2", groupId: undefined }),
     ] as any);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "manageBookGroups");
     const result = (await tool.execute({ reasoning: "test", action: "list" })) as any;
 
@@ -1251,7 +1278,12 @@ describe("manageBookGroups tool", () => {
     vi.mocked(getGroups).mockResolvedValue([] as any);
     vi.mocked(insertGroup).mockResolvedValue(group as any);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "manageBookGroups");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1271,7 +1303,12 @@ describe("manageBookGroups tool", () => {
     vi.mocked(getBook).mockResolvedValue(makeBook({ id: "b1" }) as any);
     vi.mocked(updateBook).mockResolvedValue(undefined);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "manageBookGroups");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1292,7 +1329,12 @@ describe("manageBookGroups tool", () => {
     vi.mocked(updateGroup).mockResolvedValue(undefined);
     vi.mocked(deleteGroup).mockResolvedValue(undefined);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "manageBookGroups");
     const renamed = (await tool.execute({
       reasoning: "test",
@@ -1322,7 +1364,12 @@ describe("manageBookTags tool", () => {
   it("create: should create new tags", async () => {
     vi.mocked(loadFromFS).mockResolvedValue(["existing-tag"]);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "manageBookTags");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1341,7 +1388,12 @@ describe("manageBookTags tool", () => {
     ] as any);
     vi.mocked(updateBook).mockResolvedValue(undefined);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "manageBookTags");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1362,7 +1414,12 @@ describe("manageBookTags tool", () => {
     ] as any);
     vi.mocked(updateBook).mockResolvedValue(undefined);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "manageBookTags");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1381,7 +1438,12 @@ describe("manageBookTags tool", () => {
     );
     vi.mocked(updateBook).mockResolvedValue(undefined);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "manageBookTags");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1398,7 +1460,12 @@ describe("manageBookTags tool", () => {
     vi.mocked(getBook).mockResolvedValue(makeBook({ id: "b1", tags: ["old"] }) as any);
     vi.mocked(updateBook).mockResolvedValue(undefined);
 
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "manageBookTags");
     const result = (await tool.execute({
       reasoning: "test",
@@ -1412,7 +1479,12 @@ describe("manageBookTags tool", () => {
   });
 
   it("should return error for unknown action", async () => {
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
+    const tools = getAvailableTools({
+      confirmChange: async () => true,
+      bookId: null,
+      isVectorized: false,
+      enabledSkills: [],
+    });
     const tool = findTool(tools, "manageBookTags");
     const result = (await tool.execute({ reasoning: "test", action: "invalid" })) as any;
 

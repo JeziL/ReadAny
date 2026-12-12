@@ -460,7 +460,7 @@ export function createClassifyBooksTool(): ToolDefinition {
   return {
     name: "classifyBooks",
     description:
-      "Get book metadata, table of contents, and content samples for classification. MUST be called BEFORE tagBooks to get book IDs and enough context. Without bookId: returns all uncategorized books with their TOC and content samples. With bookId: returns that specific book's full info. Use when the user asks to classify/categorize/tag books. IMPORTANT: Each book should have at most 2 tags — pick the most representative ones.",
+      "Get book metadata, table of contents, existing tags and text samples for classification. Omit bookId for uncategorized books.",
     parameters: {
       reasoning: {
         type: "string",
@@ -564,7 +564,7 @@ export function createTagBooksTool(): ToolDefinition {
   return {
     name: "tagBooks",
     description:
-      "Apply tags to books. Can tag multiple books at once. IMPORTANT: You MUST call classifyBooks first to get book IDs and metadata — never guess tags based on title alone. Use the description, subjects, and language from classifyBooks results to suggest accurate tags. RULE: Each book should have at most 2 tags — pick the 1-2 most representative categories. Prefer reusing existing tags over creating new ones.",
+      "Propose tags for one or more books by ID. Prefer existing tags when they fit the content. Changes require user confirmation.",
     parameters: {
       reasoning: {
         type: "string",
@@ -619,7 +619,7 @@ export function createUpdateBookMetadataTool(): ToolDefinition {
   return {
     name: "updateBookMetadata",
     description:
-      "Update a book's editable metadata: title, author, publisher, language, ISBN, publish date, description, cover URL, rating, subjects, reviews, tags, and groupId. Use listBooks or classifyBooks first if you do not know the bookId. Pass updates as a JSON object. Do not call this for content analysis; only call it when the user asks to edit or organize their library data.",
+      "Propose editable book metadata changes by book ID. Pass updates as a JSON object. Changes require user confirmation.",
     parameters: {
       reasoning: {
         type: "string",

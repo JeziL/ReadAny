@@ -772,8 +772,9 @@ export function ReaderScreen({ route, navigation }: Props) {
       readingContextService.updateContext({
         bookId,
         bookTitle: book?.meta?.title || "",
+        surroundingText: detail.textSnippet || "",
         currentChapter: {
-          index: detail.section?.current ?? 0,
+          index: detail.section?.current ?? -1,
           title: detail.tocItem?.label || "",
           href: detail.tocItem?.href || "",
         },
@@ -790,17 +791,21 @@ export function ReaderScreen({ route, navigation }: Props) {
       setSelection(detail);
       // Sync selection for AI tools
       if (detail.cfi) {
-        readingContextService.updateSelection({
-          text: detail.text,
-          cfi: detail.cfi,
-          chapterIndex: 0,
-          chapterTitle: "",
-        });
+        const chapter = readingContextService.getContext(bookId)?.currentChapter;
+        readingContextService.updateSelection(
+          {
+            text: detail.text,
+            cfi: detail.cfi,
+            chapterIndex: chapter?.index ?? -1,
+            chapterTitle: chapter?.title || "",
+          },
+          bookId,
+        );
       }
     },
     onSelectionCleared: () => {
       setSelection(null);
-      readingContextService.clearSelection();
+      readingContextService.clearSelection(bookId);
     },
     onTap: () => {
       if (noteTooltipVisibleRef.current || Date.now() < suppressReaderTapUntilRef.current) {
@@ -1068,7 +1073,7 @@ export function ReaderScreen({ route, navigation }: Props) {
     loadAnnotations(bookId);
 
     return () => {
-      readingContextService.clearContext();
+      readingContextService.clearContext(bookId);
     };
   }, [bookId]);
 

@@ -1299,8 +1299,32 @@
       }
     });
 
+    // Extraction owns a separate document from the rendered/vectorized book.
+    let readingDocument = null;
+    async function readBookContent(msg) {
+      const { requestId, documentId, chapterId } = msg;
+      try {
+        if (msg.base64) {
+          const book = await window.makeBook(await createBookFileFromMessage(msg));
+          readingDocument = { id: documentId, doc: window.openFoliateDocument(book, window.CFI) };
+        }
+        if (readingDocument?.id !== documentId) {
+          postToRN('bookContent', { requestId, error: 'DOCUMENT_CLOSED' });
+          return;
+        }
+        const doc = readingDocument.doc;
+        const data = chapterId ? await doc.read(chapterId) : doc.chapters;
+        postToRN('bookContent', { requestId, data });
+      } catch (error) {
+        postToRN('bookContent', { requestId, error: error.code || 'CONTENT_UNAVAILABLE' });
+      }
+    }
+
     async function handleCommand(msg) {
       switch (msg.type) {
+        case 'readBookContent':
+          await readBookContent(msg);
+          break;
         case 'openBook':
           await openBook(msg);
           break;
@@ -1613,6 +1637,7 @@
               }
             : null;
           postToRN('relocate', {
+            textSnippet: detail.range?.toString().trim().slice(0, 2000) || '',
             fraction: detail.fraction,
             section: { current: currentSectionIndex, total: relocatedSectionTotal },
             location: detail.location,

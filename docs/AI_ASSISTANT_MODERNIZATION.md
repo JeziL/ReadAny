@@ -1,6 +1,14 @@
 # ReadAny AI Assistant 现代化重构计划
 
-**状态**　设计提案，尚未实施　·　**基线**　`main@0ae7b6b2`　·　**分支**　`codex/ai-assistant-modernization`　·　2026-12-12
+**状态**　首批实现已接入开发分支，尚未完成发布验收　·　**基线**　`main@0ae7b6b2`　·　**分支**　`codex/ai-assistant-modernization`　·　2026-12-12
+
+### 首批实施记录
+
+- **从提问到取证**　[发送入口](../packages/core/src/hooks/use-streaming-chat.ts)按书冻结位置、选区和可见片段。[Agent](../packages/core/src/ai/agents/reading-agent.ts) 不再按提问分类、改写检索词或筛选工具。[书内工具](../packages/core/src/ai/tools/reading-tools.ts)提供 `get_toc`、`read_chapter`、`read_passage`、`search_book`。模型决定是否调用、如何组合。索引只影响检索实现。
+- **两端读取同一原文**　[EPUB 内容层](../packages/core/src/book-content/foliate.ts)按目录锚点和物理文件范围解析章节。桌面与 Expo 共享解析代码，Expo 的[提取服务](../packages/app-expo/src/components/rag/BookContentProvider.tsx)跟随应用根节点。长章分批返回给模型，界面显示章名和读取进度。工具记录只保存读取进度或条数，引用单独保存短摘录和跳转位置。
+- **权限与降级**　书内会话只读。防剧透模式仅提供本次提问、用户附带的文字、当前选区和可见片段等信息，暂时关闭全书读取、检索、批注和历史记忆。全局会话没有确认入口时不注册写工具，有入口时逐次确认。非 EPUB 格式仍走原提取服务。
+- **回归证据**　[工具注册测试](../packages/core/src/ai/__tests__/reading-agent-tools.test.ts)对比不同问法和索引状态。[目录与工具测试](../packages/core/src/ai/__tests__/reading-tools.test.ts)覆盖第 101 章、长章续读、无位置、锚点歧义与取消。[会话测试](../packages/core/src/ai/__tests__/reading-turn.test.ts)使用模拟模型运行真实 LangGraph 循环，验证正文进入模型、引用可解析、整章不进入消息记录。该测试指定了模拟模型的工具选择，真实模型的自主选择仍需单独评测。
+- **下一批验收**　开发分支直接启用新链路，合入默认版本前补齐分阶段开关和回退验证。优先在桌面和 Expo 真机用同一本 EPUB 验证翻页、切书、选区、跳转和防剧透，再做真实模型评测。当前按书隔离，仍需处理同书多阅读器、文件换版、超长章内存上限、底层提取中断和历史来源回放。第 7 节各阶段的退出条件仍以实际验收结果为准。
 
 ## 1. 用户应该感受到什么变化
 

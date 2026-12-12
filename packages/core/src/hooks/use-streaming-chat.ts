@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { maybeCompressThreadMemory } from "../ai/chat-memory";
+import { getReadingContextSnapshot } from "../ai/reading-context-service";
 import { getBuiltinSkills } from "../ai/skills/builtin-skills";
 import { StreamingChat, createMessageId } from "../ai/streaming";
 import {
@@ -7,7 +8,7 @@ import {
   markRunningToolCallPartsAsError,
   toolCallPartToMessageToolCall,
 } from "../ai/tool-call-state";
-import { getAvailableTools } from "../ai/tools";
+import { type ToolOptions, getAvailableTools } from "../ai/tools";
 import { getBook, getSkills as getDbSkills } from "../db/database";
 import i18n from "../i18n";
 import { getChatStreamingKey, useChatStore } from "../stores/chat-store";
@@ -19,6 +20,7 @@ import type {
   CitationPart,
   MessageV2,
   Part,
+  ReadingContext,
   ReasoningPart,
   SemanticContext,
   Skill,
@@ -81,6 +83,7 @@ function isMindmapResult(
 }
 
 export interface StreamingChatOptions {
+  confirmChange?: ToolOptions["confirmChange"];
   book?: Book | null;
   semanticContext?: SemanticContext | null;
   bookId?: string;
@@ -186,8 +189,14 @@ export function useStreamingChat(options?: StreamingChatOptions) {
       spoilerFree = false,
       quotes?: AttachedQuote[],
       aiConfigOverride?: AIConfig,
+      captured?: ReadingContext | null,
     ) => {
       const bookId = overrideBookId ?? options?.bookId;
+      const snapshot = bookId
+        ? captured === undefined
+          ? getReadingContextSnapshot(bookId)
+          : captured
+        : null;
       const sessionKey = getChatStreamingKey(bookId);
       const activeSession = useChatStore.getState().streamingSessions[sessionKey];
       if ((!content.trim() && (!quotes || quotes.length === 0)) || activeSession?.isStreaming) {
@@ -214,7 +223,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
 
         let aiPrompt = content.trim();
         if (quotes && quotes.length > 0) {
-          const quotesText = quotes.map((q) => `> ${q.text.slice(0, 300)}`).join("\n\n");
+          const quotesText = quotes.map((q) => `> ${q.text}`).join("\n\n");
           aiPrompt = content.trim()
             ? `关于以下文本：\n${quotesText}\n\n${content.trim()}`
             : `关于以下文本：\n${quotesText}\n\n请帮我分析这段文本。`;
@@ -271,10 +280,9 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           ...thread,
           messages: [...thread.messages, userMessage as any],
         };
-        const threadForStream = await maybeCompressThreadMemory(
-          updatedThread,
-          aiConfigOverride || aiConfig,
-        );
+        const threadForStream = spoilerFree
+          ? updatedThread
+          : await maybeCompressThreadMemory(updatedThread, aiConfigOverride || aiConfig);
         if (threadForStream.memoryMessageCount !== updatedThread.memoryMessageCount) {
           useChatStore.setState((storeState) => ({
             threads: storeState.threads.map((item) =>
@@ -354,13 +362,15 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           thread: threadForStream,
           book: streamBook,
           bookId,
+          snapshot,
           semanticContext: options?.semanticContext || null,
           enabledSkills,
           isVectorized: streamIsVectorized,
           aiConfig: aiConfigOverride || aiConfig,
           deepThinking,
           spoilerFree,
-          getAvailableTools,
+          getAvailableTools: (capabilities) =>
+            getAvailableTools({ ...capabilities, confirmChange: options?.confirmChange }),
           onToken: (token) => {
             if (!currentTextPart) {
               currentTextPart = createTextPart("");
@@ -518,7 +528,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
             await addMessage(thread.id, abortedMessage as any);
             finishCurrentSession();
           },
-          onToolCall: (name, args) => {
+          onToolCall: (name, args, callId) => {
             if (currentTextPart) {
               currentTextPart.status = "completed";
               currentTextPart.updatedAt = Date.now();
@@ -530,11 +540,12 @@ export function useStreamingChat(options?: StreamingChatOptions) {
             currentTextPart = null;
             currentReasoningPart = null;
             currentToolCallPart = createToolCallPart(name, args);
+            currentToolCallPart.id = callId;
             currentParts.push(currentToolCallPart);
             flushCurrentMessage("tool_calling");
           },
-          onToolResult: (name, result) => {
-            const part = applyToolResultToParts(currentParts, name, result);
+          onToolResult: (name, result, callId) => {
+            const part = applyToolResultToParts(currentParts, name, result, Date.now(), callId);
             if (part) {
               if (name === "mindmap" && isMindmapResult(result)) {
                 const mindmapPart = createMindmapPart(result.title, result.markdown);
@@ -593,6 +604,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
       options?.book,
       options?.bookId,
       options?.semanticContext,
+      options?.confirmChange,
     ],
   );
 

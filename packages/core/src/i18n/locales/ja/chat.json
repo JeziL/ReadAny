@@ -1,5 +1,6 @@
 {
   "chat": {
+    "confirmLibraryChange": "AI によるライブラリの変更を許可しますか？",
     "history": "履歴",
     "newChat": "新しいチャット",
     "noConversations": "会話はまだありません",
@@ -75,6 +76,12 @@
     "aborted": "ユーザーにより生成を停止しました"
   },
   "toolLabels": {
+    "tagBooks": "本にタグを追加",
+    "manageBookGroups": "本のグループを管理",
+    "manageBookTags": "本のタグを管理",
+    "updateBookMetadata": "書籍情報を更新",
+    "chapterComplete": "章全体を取得 · {{title}}",
+    "chapterPartial": "章の一部を取得 · {{title}}",
     "ragSearch": "書籍内容を検索中",
     "ragToc": "章リストを取得中",
     "ragContext": "章のコンテキストを読み取り中",

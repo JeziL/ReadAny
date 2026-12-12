@@ -1,11 +1,11 @@
-import { access, mkdtemp, mkdir as fsMkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
+import { access, mkdir as fsMkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getHighlights } from "../db/database";
-import { setPlatformService, type IPlatformService } from "../services";
-import { readingContextService } from "./reading-context-service";
+import { type IPlatformService, setPlatformService } from "../services";
+import { getReadingContextSnapshot, readingContextService } from "./reading-context-service";
 
 vi.mock("../db/database", () => ({
   getHighlights: vi.fn(),
@@ -118,6 +118,42 @@ describe("readingContextService", () => {
     setPlatformService(null as unknown as IPlatformService);
   });
 
+  it("captures location before highlights finish and isolates later turns and other books", async () => {
+    let finish!: () => void;
+    mockedGetHighlights.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve([]);
+        }),
+    );
+    const pending = readingContextService.updateContext({
+      bookId: "a",
+      currentChapter: { title: "VI", index: 6, href: "six" },
+      currentPosition: { cfi: "old", percentage: 50 },
+    });
+    readingContextService.updateSelection(
+      { text: "chosen", chapterIndex: 6, chapterTitle: "VI", cfi: "quote" },
+      "a",
+    );
+    const sent = getReadingContextSnapshot("a");
+    await readingContextService.updateContext({
+      bookId: "a",
+      currentChapter: { title: "VII", index: 7, href: "seven" },
+      currentPosition: { cfi: "new", percentage: 60 },
+    });
+    await readingContextService.updateContext({ bookId: "b" });
+    finish();
+    await pending;
+    expect(sent?.selection?.text).toBe("chosen");
+    expect(sent?.currentChapter.title).toBe("VI");
+    expect(getReadingContextSnapshot("a")?.currentChapter.title).toBe("VII");
+    expect(getReadingContextSnapshot("a")?.selection).toBeUndefined();
+    expect(getReadingContextSnapshot("missing")).toBeNull();
+    readingContextService.clearContext("a");
+    expect(getReadingContextSnapshot()?.bookId).toBe("b");
+    expect(getReadingContextSnapshot("a")).toBeNull();
+  });
+
   it("persists the latest context snapshot to disk", async () => {
     await readingContextService.updateContext({
       bookId: "book-1",
@@ -202,7 +238,9 @@ describe("readingContextService", () => {
   });
 
   it("keeps the latest snapshot after rapid updates", async () => {
-    mockedGetHighlights.mockResolvedValue([{ text: "Initial", cfi: "epubcfi(/6/2)", note: null }] as any);
+    mockedGetHighlights.mockResolvedValue([
+      { text: "Initial", cfi: "epubcfi(/6/2)", note: null },
+    ] as any);
 
     await readingContextService.updateContext({
       bookId: "book-1",

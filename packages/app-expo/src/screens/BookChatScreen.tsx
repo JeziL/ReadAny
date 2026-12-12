@@ -31,6 +31,7 @@ import { resolveActiveAIConfig } from "@/lib/ai/resolve-active-ai-config";
 import { useLibraryStore } from "@/stores";
 import { useChatStore } from "@/stores/chat-store";
 import { useSettingsStore } from "@/stores/settings-store";
+import { getReadingContextSnapshot } from "@readany/core/ai/reading-context-service";
 import { getPlatformService } from "@readany/core/services";
 import type { AttachedQuote } from "@readany/core/types";
 import type { CitationPart, MessageV2 } from "@readany/core/types/message";
@@ -246,6 +247,7 @@ export function BookChatScreen({ route, navigation }: Props) {
 
   const handleSend = useCallback(
     async (text: string, deepThinking: boolean, spoilerFree: boolean, quotes?: AttachedQuote[]) => {
+      const snapshot = getReadingContextSnapshot(bookId);
       const state = useSettingsStore.getState();
       const resolvedAIConfig = await resolveActiveAIConfig(state);
 
@@ -263,7 +265,15 @@ export function BookChatScreen({ route, navigation }: Props) {
         );
         return;
       }
-      await sendMessage(text, bookId, deepThinking, spoilerFree, quotes, resolvedAIConfig);
+      await sendMessage(
+        text,
+        bookId,
+        deepThinking,
+        spoilerFree,
+        quotes,
+        resolvedAIConfig,
+        snapshot,
+      );
     },
     [bookId, navigation, sendMessage, t],
   );

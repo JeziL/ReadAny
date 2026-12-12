@@ -1,0 +1,62 @@
+import type { Book } from "../types";
+
+export interface Chapter {
+  id: string;
+  title: string;
+  href?: string;
+  path?: string[];
+  /** Inclusive spine bounds, independent of the display ordinal. */
+  start: number;
+  end: number;
+}
+
+export interface Segment {
+  text: string;
+  cfi?: string;
+}
+
+export interface BookDocument {
+  chapters: Chapter[];
+  read(chapterId: string): Promise<Segment[]>;
+}
+
+type OpenDocument = (book: Book) => Promise<BookDocument>;
+
+let openEpub: OpenDocument | undefined;
+
+export function registerEpubReader(open: OpenDocument) {
+  openEpub = open;
+  return () => {
+    if (openEpub === open) openEpub = undefined;
+  };
+}
+
+export function openEpubDocument(book: Book) {
+  if (!openEpub) throw new ContentError("PROVIDER_NOT_READY", true);
+  return openEpub(book);
+}
+
+export class ContentError extends Error {
+  constructor(
+    public code: string,
+    public retryable = false,
+  ) {
+    super(code);
+  }
+}
+
+export function resolveCurrentChapter(
+  chapters: Chapter[],
+  position?: { index: number; href: string },
+): Chapter {
+  if (!position || position.index < 0) throw new ContentError("NO_CURRENT_LOCATION");
+  const candidates = chapters.filter((c) => c.start <= position.index && position.index <= c.end);
+  const matches = position.href ? candidates.filter((c) => c.href === position.href) : [];
+  if (matches.length) {
+    const deepest = Math.max(...matches.map((c) => c.path?.length ?? 0));
+    const nodes = matches.filter((c) => (c.path?.length ?? 0) === deepest);
+    if (nodes.length === 1) return nodes[0];
+  }
+  if (candidates.length === 1) return candidates[0];
+  throw new ContentError(candidates.length ? "AMBIGUOUS_CHAPTER" : "NO_CURRENT_LOCATION");
+}

@@ -1,5 +1,6 @@
 {
   "chat": {
+    "confirmLibraryChange": "Allow AI to change your library?",
     "history": "History",
     "newChat": "New Chat",
     "noConversations": "No conversations yet",
@@ -76,6 +77,12 @@
     "aborted": "Generation stopped by user"
   },
   "toolLabels": {
+    "tagBooks": "Tag books",
+    "manageBookGroups": "Manage book groups",
+    "manageBookTags": "Manage book tags",
+    "updateBookMetadata": "Update book metadata",
+    "chapterComplete": "Full chapter read · {{title}}",
+    "chapterPartial": "Partial chapter read · {{title}}",
     "ragSearch": "Searching book content",
     "ragToc": "Getting chapter list",
     "ragContext": "Reading chapter context",

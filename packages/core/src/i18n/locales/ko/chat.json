@@ -1,5 +1,6 @@
 {
   "chat": {
+    "confirmLibraryChange": "AI가 서재를 변경하도록 허용할까요?",
     "history": "기록",
     "newChat": "새 대화",
     "noConversations": "대화가 없어요",
@@ -75,6 +76,12 @@
     "aborted": "사용자가 생성을 중단했어요"
   },
   "toolLabels": {
+    "tagBooks": "책에 태그 추가",
+    "manageBookGroups": "도서 그룹 관리",
+    "manageBookTags": "도서 태그 관리",
+    "updateBookMetadata": "도서 정보 업데이트",
+    "chapterComplete": "장 전체 읽음 · {{title}}",
+    "chapterPartial": "장 일부 읽음 · {{title}}",
     "ragSearch": "책 내용 검색 중",
     "ragToc": "챕터 목록 가져오는 중",
     "ragContext": "챕터 컨텍스트 읽는 중",

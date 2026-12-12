@@ -57,6 +57,7 @@ import { navigationRef } from "@/lib/navigationRef";
 import { ExpoPlatformService } from "@/lib/platform/expo-platform-service";
 import { subscribeRagSearchConfiguration } from "@/lib/rag/configure-search";
 import { MobileSyncAdapter } from "@/lib/sync/sync-adapter-mobile";
+import { BookContentProvider } from "@/components/rag/BookContentProvider";
 import { RootNavigator } from "@/navigation/RootNavigator";
 import { useLibraryStore } from "@/stores/library-store";
 import { ThemeProvider, useTheme } from "@/styles/ThemeContext";
@@ -289,7 +290,9 @@ function AppInner() {
         <SafeAreaProvider>
           <NavigationContainer theme={navTheme} ref={navigationRef}>
             <StatusBar style={isDark ? "light" : "dark"} />
-            <RootNavigator />
+            <BookContentProvider>
+              <RootNavigator />
+            </BookContentProvider>
           </NavigationContainer>
           <UpdateDialog />
           <FloatingTTSBubble />

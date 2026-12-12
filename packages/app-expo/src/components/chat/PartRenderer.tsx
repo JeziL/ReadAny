@@ -4,6 +4,7 @@ import { BrainIcon, CheckIcon, ChevronDownIcon, OctagonXIcon, XIcon } from "@/co
 import { useThrottledValue } from "@/hooks";
 import { fontSize as fs, fontWeight as fw, radius, useColors, withOpacity } from "@/styles/theme";
 import type { ThemeColors } from "@/styles/theme";
+import { getChapterReadLabel } from "@readany/core/ai/tool-call-state";
 import type {
   AbortedPart,
   CitationPart,
@@ -136,6 +137,14 @@ function ReasoningPartView({ part }: { part: ReasoningPart }) {
 }
 
 const TOOL_LABEL_KEYS: Record<string, string> = {
+  tagBooks: "toolLabels.tagBooks",
+  manageBookGroups: "toolLabels.manageBookGroups",
+  manageBookTags: "toolLabels.manageBookTags",
+  updateBookMetadata: "toolLabels.updateBookMetadata",
+  get_toc: "toolLabels.ragToc",
+  search_book: "toolLabels.ragSearch",
+  read_chapter: "toolLabels.fallbackChapterContext",
+  read_passage: "toolLabels.getSurroundingContext",
   ragSearch: "toolLabels.ragSearch",
   ragToc: "toolLabels.ragToc",
   ragContext: "toolLabels.ragContext",
@@ -189,7 +198,12 @@ function ToolCallPartView({ part }: { part: ToolCallPart }) {
     }
   };
 
-  const label = TOOL_LABEL_KEYS[part.name] ? t(TOOL_LABEL_KEYS[part.name]) : part.name;
+  const chapter = getChapterReadLabel(part);
+  const label = chapter
+    ? t(chapter.key, { title: chapter.title })
+    : TOOL_LABEL_KEYS[part.name]
+      ? t(TOOL_LABEL_KEYS[part.name])
+      : part.name;
   const queryText = part.args.query ? String(part.args.query) : "";
   const errorMessage =
     part.error ||

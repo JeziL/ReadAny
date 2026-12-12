@@ -172,7 +172,20 @@ export function ChatScreen() {
 
   // Streaming chat
   const { isStreaming, currentMessage, currentStep, error, sendMessage, stopStream } =
-    useStreamingChat();
+    useStreamingChat({
+      confirmChange: (name, changes) =>
+        new Promise<boolean>((resolve) => {
+          Alert.alert(
+            t("chat.confirmLibraryChange"),
+            t(`toolLabels.${name}`) + "\n\n" + JSON.stringify(changes, null, 2),
+            [
+              { text: t("common.cancel"), style: "cancel", onPress: () => resolve(false) },
+              { text: t("common.confirm"), onPress: () => resolve(true) },
+            ],
+            { cancelable: true, onDismiss: () => resolve(false) },
+          );
+        }),
+    });
 
   // Messages - compute directly without useMemo to ensure reactivity
   const activeThread = generalActiveThreadId

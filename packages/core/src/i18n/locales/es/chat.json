@@ -1,5 +1,6 @@
 {
   "chat": {
+    "confirmLibraryChange": "¿Permitir que la IA modifique tu biblioteca?",
     "history": "Historial",
     "newChat": "Nuevo chat",
     "noConversations": "Aún no hay conversaciones",
@@ -75,6 +76,12 @@
     "aborted": "Generación detenida por el usuario"
   },
   "toolLabels": {
+    "tagBooks": "Etiquetar libros",
+    "manageBookGroups": "Gestionar grupos de libros",
+    "manageBookTags": "Gestionar etiquetas",
+    "updateBookMetadata": "Actualizar metadatos",
+    "chapterComplete": "Capítulo completo · {{title}}",
+    "chapterPartial": "Lectura parcial · {{title}}",
     "ragSearch": "Buscando en el contenido del libro",
     "ragToc": "Obteniendo lista de capítulos",
     "ragContext": "Leyendo contexto del capítulo",

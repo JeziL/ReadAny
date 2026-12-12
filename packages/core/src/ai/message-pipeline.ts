@@ -4,22 +4,10 @@
  * - 8-message sliding window
  * - Context assembly
  */
-import type { Message, SemanticContext, Thread } from "../types";
-import type { Book, Skill } from "../types";
-import { buildSystemPrompt } from "./system-prompt";
+import type { Message, Thread } from "../types";
 
 interface PipelineConfig {
   slidingWindowSize: number; // default 8
-}
-
-interface PipelineContext {
-  book: Book | null;
-  bookId?: string | null;
-  semanticContext: SemanticContext | null;
-  enabledSkills: Skill[];
-  isVectorized: boolean;
-  userLanguage: string;
-  memorySummary?: string;
 }
 
 export interface ProcessedMessage {
@@ -30,7 +18,6 @@ export interface ProcessedMessage {
 }
 
 interface ProcessedMessages {
-  systemPrompt: string;
   messages: ProcessedMessage[];
 }
 
@@ -41,11 +28,8 @@ const DEFAULT_CONFIG: PipelineConfig = {
 /** Process a thread into messages ready for AI API call */
 export function processMessages(
   thread: Thread,
-  context: PipelineContext,
   config: PipelineConfig = DEFAULT_CONFIG,
 ): ProcessedMessages {
-  const systemPrompt = buildSystemPrompt(context);
-
   // Apply sliding window — keep last N messages
   const windowedMessages = applySlidingWindow(thread.messages, config.slidingWindowSize);
 
@@ -64,7 +48,7 @@ export function processMessages(
       return msg;
     });
 
-  return { systemPrompt, messages: processed };
+  return { messages: processed };
 }
 
 /** Apply sliding window, keeping system messages + last N user/assistant pairs */
