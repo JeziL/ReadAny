@@ -76,6 +76,8 @@
     "aborted": "사용자가 생성을 중단했어요"
   },
   "toolLabels": {
+    "searchReadPrefix": "현재 페이지까지 · {{matches}}개 일치",
+    "searchReadPrefixPartial": "읽은 범위 일부 검색 · {{matches}}개 일치",
     "searchFull": "전체 검색 · {{matches}}개 문단 일치",
     "searchPartial": "{{scanned}}/{{total}}개 섹션 검색 · {{matches}}개 일치",
     "searchIndexOnly": "색인만 검색",

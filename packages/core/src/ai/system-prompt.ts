@@ -25,7 +25,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     );
     if (ctx.spoilerFree)
       sections.push(
-        "Spoiler protection is on. Use only supplied excerpts. Do not reveal later events or claim to have read the entire chapter.",
+        "Spoiler protection is on. You can search the book from its beginning through the visible page with search_book. The visible excerpt alone cannot establish whether a person or event appeared earlier. Base claims on evidence in the allowed range. A match on the current page alone is not an earlier appearance. If coverage is partial, explain the limitation. Do not reveal or infer anything about later text.",
       );
     sections.push(
       JSON.stringify({

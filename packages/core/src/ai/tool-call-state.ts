@@ -95,6 +95,12 @@ export function getBookSearchLabel(part: ToolCallPart) {
   const progress = result?.coverage;
   if (!progress) return;
   if (progress.scope === "index") return { key: "toolLabels.searchIndexOnly", values: {} };
+  if (progress.scope === "read_prefix" && typeof result?.totalMatches === "number") {
+    return {
+      key: progress.complete ? "toolLabels.searchReadPrefix" : "toolLabels.searchReadPrefixPartial",
+      values: { matches: result.totalMatches },
+    };
+  }
   if (progress.scope !== "book" || typeof result?.totalMatches !== "number") return;
   return {
     key: progress.complete ? "toolLabels.searchFull" : "toolLabels.searchPartial",

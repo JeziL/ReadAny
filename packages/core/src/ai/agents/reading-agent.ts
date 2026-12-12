@@ -163,7 +163,9 @@ function buildZodSchema(
     }
 
     if (!param.required) {
-      fieldSchema = fieldSchema.optional();
+      fieldSchema = param.nullable
+        ? fieldSchema.nullish().describe(param.description)
+        : fieldSchema.optional();
     }
 
     shape[key] = fieldSchema;
@@ -179,6 +181,10 @@ function normalizeToolInput(
   const normalized = { ...input };
   for (const [key, param] of Object.entries(parameters)) {
     const value = normalized[key];
+    if (!param.required && value == null) {
+      delete normalized[key];
+      continue;
+    }
     if (param.type === "number" && typeof value === "string" && value.trim()) {
       const numberValue = Number(value);
       if (Number.isFinite(numberValue)) normalized[key] = numberValue;

@@ -19,6 +19,7 @@ function fixture(
   context: ReadingContext | null = snapshot,
   signal?: AbortSignal,
   isVectorized = false,
+  spoilerFree = false,
 ) {
   const text = `${"汉字🌕".repeat(380)}最后的反转`;
   const read = vi.fn(async (id: string) => [
@@ -41,6 +42,7 @@ function fixture(
     snapshot: context,
     sources,
     isVectorized,
+    spoilerFree,
     enabledSkills: [],
     signal,
   });
@@ -289,5 +291,58 @@ describe("whole-book search", () => {
       code: "CANCELLED",
     });
     expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("spoiler-free tool scope", () => {
+  const location = {
+    ...snapshot,
+    currentPosition: { cfi: "point", percentage: 20 },
+    surroundingText: "visible",
+  };
+  it("ignores model-supplied bounds and never runs the whole-book index, even when paging", async () => {
+    vi.mocked(search).mockClear();
+    const { run, open, read } = fixture(location, undefined, true, true);
+    const searchPrefix = vi.fn(async () => ({
+      results: [{ text: "earlier", sectionIndex: 0, title: "I" }],
+      totalMatches: 2,
+      counts: [2],
+    }));
+    const unrestricted = vi.fn();
+    open.mockResolvedValue({ chapters: [], read, search: unrestricted, searchPrefix });
+    const args = {
+      query: "name",
+      scope: "book",
+      through: { sectionIndex: 99 },
+      spoilerFree: false,
+    };
+    const page = (await run("search_book", args)) as { nextCursor: string };
+    expect(page).toMatchObject({ coverage: { scope: "read_prefix", complete: true } });
+    expect(page.nextCursor).toBeTruthy();
+    await run("search_book", { ...args, cursor: page.nextCursor });
+    expect(searchPrefix).toHaveBeenCalledTimes(2);
+    for (const call of vi.mocked(searchPrefix as NonNullable<BookDocument["searchPrefix"]>).mock
+      .calls) {
+      expect(call[1]).toEqual({ sectionIndex: 6, cfi: "point", visibleText: "visible" });
+    }
+    expect(search).not.toHaveBeenCalled();
+    expect(unrestricted).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+  it("fails closed for a missing location, a different book or an old provider", async () => {
+    vi.mocked(search).mockClear();
+    for (const context of [null, { ...location, bookId: "other" }]) {
+      const { run, open } = fixture(context, undefined, true, true);
+      await expect(run("search_book", { query: "name" })).resolves.toMatchObject({
+        code: "NO_CURRENT_LOCATION",
+      });
+      expect(open).not.toHaveBeenCalled();
+    }
+    const { run, read } = fixture(location, undefined, true, true);
+    await expect(run("search_book", { query: "name" })).resolves.toMatchObject({
+      code: "PREFIX_SEARCH_UNAVAILABLE",
+    });
+    expect(search).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
   });
 });

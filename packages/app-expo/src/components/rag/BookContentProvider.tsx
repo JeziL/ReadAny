@@ -7,7 +7,11 @@ import {
   type Segment,
   registerEpubReader,
 } from "@readany/core/book-content";
-import type { TextSearchPage, TextSearchRequest } from "@readany/core/book-content/search";
+import type {
+  ReadBoundary,
+  TextSearchPage,
+  TextSearchRequest,
+} from "@readany/core/book-content/search";
 import type { Book } from "@readany/core/types";
 import { File } from "expo-file-system";
 import {
@@ -70,7 +74,7 @@ export function BookContentProvider({ children }: { children: ReactNode }) {
       const file = await localFile(book);
       const documentId = JSON.stringify([book.id, book.fileHash, file.size, file.modificationTime]);
       function request(
-        options: { chapterId?: string; search?: TextSearchRequest },
+        options: { chapterId?: string; search?: TextSearchRequest; readThrough?: ReadBoundary },
         signal?: AbortSignal,
       ) {
         const result = queue.then(async () => {
@@ -94,6 +98,8 @@ export function BookContentProvider({ children }: { children: ReactNode }) {
       return {
         chapters: (await request({})) as Chapter[],
         read: (chapterId) => request({ chapterId }) as Promise<Segment[]>,
+        searchPrefix: (search, readThrough, signal) =>
+          request({ search, readThrough }, signal) as Promise<TextSearchPage>,
         search: (search, signal) => request({ search }, signal) as Promise<TextSearchPage>,
       };
     });

@@ -1316,8 +1316,9 @@
           return;
         }
         const doc = readingDocument.doc;
-        const data = search
-          ? await doc.search(search, controller.signal)
+        const data = msg.readThrough
+          ? await doc.searchPrefix(search, msg.readThrough, controller.signal)
+          : search ? await doc.search(search, controller.signal)
           : chapterId ? await doc.read(chapterId) : doc.chapters;
         postToRN('bookContent', { requestId, data });
       } catch (error) {

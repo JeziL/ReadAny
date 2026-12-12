@@ -1,5 +1,12 @@
 import { type BookDocument, ContentError, type Segment } from "./index";
 
+/** Supplied only by the frozen reader context, never by tool arguments. */
+export interface ReadBoundary {
+  sectionIndex: number;
+  cfi: string;
+  visibleText: string;
+}
+
 export interface TextSearchRequest {
   query: string;
   exact: boolean;
@@ -9,6 +16,7 @@ export interface TextSearchRequest {
 }
 export interface TextHit extends Segment {
   sectionIndex: number;
+  position?: "before_page" | "overlaps_page";
   chapterId?: string;
   title: string;
 }

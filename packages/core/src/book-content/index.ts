@@ -1,5 +1,5 @@
 import type { Book } from "../types";
-import type { TextSearchPage, TextSearchRequest } from "./search";
+import type { ReadBoundary, TextSearchPage, TextSearchRequest } from "./search";
 
 export interface Chapter {
   id: string;
@@ -18,6 +18,12 @@ export interface Segment {
 
 export interface BookDocument {
   chapters: Chapter[];
+  // Separate entry point: old providers must never ignore a requested boundary.
+  searchPrefix?(
+    request: TextSearchRequest,
+    through: ReadBoundary,
+    signal?: AbortSignal,
+  ): Promise<TextSearchPage>;
   search?(request: TextSearchRequest, signal?: AbortSignal): Promise<TextSearchPage>;
   read(chapterId: string): Promise<Segment[]>;
 }

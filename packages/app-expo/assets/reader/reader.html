@@ -465,6 +465,7 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
     const body = doc.body ?? doc.getElementsByTagName("body")[0];
     if (!body) throw new ContentError("NO_TEXT_LAYER");
     const segments = [];
+    const visible = scan?.visible;
     let active = !from;
     let ended = false;
     let start;
@@ -478,10 +479,16 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
           if (!doc.createRange) return;
           const range = doc.createRange();
           range.setStart(first, 0);
-          range.setEnd(end, end.length);
+          range.setEnd(end, visible?.endContainer === end ? visible.endOffset : end.length);
           return toCfi(range);
         };
-        if (scan) scan.visit(text.trim(), scan.chapter, locate);
+        if (scan)
+          scan.visit(
+            text.trim(),
+            scan.chapter,
+            locate,
+            !visible || visible.comparePoint(end, end.length) < 0
+          );
         else segments.push({ text: text.trim(), cfi: locate() });
       }
       start = void 0;
@@ -504,11 +511,19 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
       const block = blocks.has(tag);
       if (block) flush();
       for (let node = element.firstChild; node && !ended; node = node.nextSibling) {
+        if (visible && visible.comparePoint(node, 0) > 0) {
+          ended = true;
+          break;
+        }
         if (node.nodeType === 1) walk(node);
         else if (active && (node.nodeType === 3 || node.nodeType === 4)) {
+          if (visible?.endContainer === node) {
+            ended = true;
+            if (!visible.endOffset) break;
+          }
           start ?? (start = node);
           last = node;
-          text += node.nodeValue ?? "";
+          text += visible?.endContainer === node ? (node.nodeValue ?? "").slice(0, visible.endOffset) : node.nodeValue ?? "";
         }
       }
       if (block) flush();
@@ -529,6 +544,67 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
         }
       };
     }
+    function scan(request, signal, through) {
+      const size = through ? through.sectionIndex + 1 : sections.length;
+      if (through) {
+        const base = sections[through.sectionIndex]?.cfi;
+        if (!Number.isSafeInteger(through.sectionIndex) || !base || !through.cfi.startsWith(`${base.slice(0, -1)}!`))
+          throw new ContentError("NO_CURRENT_LOCATION");
+      }
+      const starts = /* @__PURE__ */ new Map();
+      for (const entry of entries) {
+        const group = starts.get(entry.start) ?? [];
+        group.push(entry);
+        starts.set(entry.start, group);
+      }
+      let current;
+      const locations = sections.slice(0, size).map((_, index) => {
+        const anchors = /* @__PURE__ */ new Map();
+        const here = starts.get(index) ?? [];
+        for (const entry of here) {
+          if (entry.from.fragment) anchors.set(entry.from.fragment, entry);
+          else current = entry;
+        }
+        const location = { chapter: current, anchors };
+        current = here[here.length - 1] ?? current;
+        return location;
+      });
+      return scanText(
+        request,
+        size,
+        async (index, visit) => {
+          const section = sections[index];
+          const doc = await section.createDocument();
+          let visible;
+          if (index === through?.sectionIndex) {
+            const resolved = book.resolveCFI?.(through.cfi);
+            if (!resolved || resolved.index !== index) throw new ContentError("NO_CURRENT_LOCATION");
+            visible = resolved.anchor(doc);
+            if (!visible || toCfi(section)(visible) !== through.cfi || !through.visibleText || visible.toString().trim().slice(0, 2e3) !== through.visibleText) {
+              throw new ContentError("UNVERIFIED_POSITION");
+            }
+          }
+          const { chapter, anchors } = locations[index];
+          const first = anchors.keys().next().value;
+          const missing = first && !doc.getElementById(first) && !Array.from(doc.getElementsByTagName("a")).some((a) => a.getAttribute("name") === first);
+          readRange(doc, void 0, void 0, toCfi(section), {
+            visible,
+            anchors,
+            chapter: missing ? void 0 : chapter,
+            visit(text, chapter2, locate, beforePage) {
+              visit(text, () => ({
+                position: through ? beforePage ? "before_page" : "overlaps_page" : void 0,
+                chapterId: chapter2?.id,
+                title: chapter2?.title ?? `Section ${index + 1}`,
+                sectionIndex: index,
+                cfi: locate()
+              }));
+            }
+          });
+        },
+        signal
+      );
+    }
     return {
       chapters: entries.map(({ id, title, href, path, start, end }) => ({
         id,
@@ -538,54 +614,8 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
         start,
         end
       })),
-      // The spine, not the TOC, owns the text. Parent ranges overlap children,
-      // and a missing navigation anchor must never discard a readable resource.
-      search(request, signal) {
-        const starts = /* @__PURE__ */ new Map();
-        for (const entry of entries) {
-          const group = starts.get(entry.start) ?? [];
-          group.push(entry);
-          starts.set(entry.start, group);
-        }
-        let current;
-        const locations = sections.map((_, index) => {
-          const anchors = /* @__PURE__ */ new Map();
-          const here = starts.get(index) ?? [];
-          for (const entry of here) {
-            if (entry.from.fragment) anchors.set(entry.from.fragment, entry);
-            else current = entry;
-          }
-          const location = { chapter: current, anchors };
-          current = here[here.length - 1] ?? current;
-          return location;
-        });
-        return scanText(
-          request,
-          sections.length,
-          async (index, visit) => {
-            const section = sections[index];
-            const doc = await section.createDocument();
-            const { chapter, anchors } = locations[index];
-            const first = anchors.keys().next().value;
-            const missing = first && !doc.getElementById(first) && !Array.from(doc.getElementsByTagName("a")).some(
-              (a) => a.getAttribute("name") === first
-            );
-            readRange(doc, void 0, void 0, toCfi(section), {
-              anchors,
-              chapter: missing ? void 0 : chapter,
-              visit(text, chapter2, locate) {
-                visit(text, () => ({
-                  chapterId: chapter2?.id,
-                  title: chapter2?.title ?? `Section ${index + 1}`,
-                  sectionIndex: index,
-                  cfi: locate()
-                }));
-              }
-            });
-          },
-          signal
-        );
-      },
+      search: (request, signal) => scan(request, signal),
+      searchPrefix: (request, through, signal) => scan(request, signal, through),
       async read(chapterId) {
         const entry = entries.find((e) => e.id === chapterId);
         if (!entry) throw new ContentError("CHAPTER_NOT_FOUND");
@@ -1767,8 +1797,9 @@ ${rules.map((rule) => `  ${rule}`).join("\n")}
           return;
         }
         const doc = readingDocument.doc;
-        const data = search
-          ? await doc.search(search, controller.signal)
+        const data = msg.readThrough
+          ? await doc.searchPrefix(search, msg.readThrough, controller.signal)
+          : search ? await doc.search(search, controller.signal)
           : chapterId ? await doc.read(chapterId) : doc.chapters;
         postToRN('bookContent', { requestId, data });
       } catch (error) {

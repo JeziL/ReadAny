@@ -76,6 +76,8 @@
     "aborted": "ユーザーにより生成を停止しました"
   },
   "toolLabels": {
+    "searchReadPrefix": "現在のページまで · {{matches}} 件",
+    "searchReadPrefixPartial": "既読範囲の一部を検索 · {{matches}} 件",
     "searchFull": "全文検索 · {{matches}} 段落が一致",
     "searchPartial": "{{scanned}}/{{total}} 節を検索 · {{matches}} 件",
     "searchIndexOnly": "インデックスのみ検索",

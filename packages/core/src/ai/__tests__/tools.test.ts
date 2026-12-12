@@ -156,7 +156,7 @@ describe("getAvailableTools", () => {
     expect(names).not.toContain("getAnnotations");
   });
 
-  it("keeps book retrieval and annotations out of spoiler-protected turns", () => {
+  it("offers scoped search without full chapters or annotations under spoiler protection", () => {
     const tools = getAvailableTools({
       bookId: "a",
       isVectorized: true,
@@ -164,7 +164,7 @@ describe("getAvailableTools", () => {
       spoilerFree: true,
       confirmChange: async () => true,
     });
-    expect(tools.map((tool) => tool.name)).toEqual(["mindmap", "getSkills"]);
+    expect(tools.map((tool) => tool.name)).toEqual(["search_book", "mindmap", "getSkills"]);
   });
 
   it("binds one read-only tool set to a book independently of the index", () => {

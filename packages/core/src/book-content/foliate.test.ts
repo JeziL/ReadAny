@@ -158,3 +158,73 @@ describe("EPUB full-text search", () => {
     expect(page?.counts).toHaveLength(125);
   });
 });
+
+describe("spoiler-protected search", () => {
+  function prefixDocument() {
+    const later = section("later", "<p>白鹭：下一章结局</p>");
+    const sections = [
+      section("past", "<p>白鹭从湖面飞过</p>"),
+      {
+        ...section("now", "<p>白鹭飞回</p><p>白鹭：本页之后的秘密</p><p id='later'>白鹭的未来</p>"),
+        cfi: "epubcfi(/6/4)",
+      },
+      later,
+    ];
+    const through = { sectionIndex: 1, cfi: "epubcfi(/6/4!/4/4,/1:0,/1:2)", visibleText: "白鹭" };
+    const resolveCFI = () => ({
+      index: 1,
+      anchor: (doc: Document) => {
+        const endContainer = doc.getElementsByTagName("p")[1].firstChild;
+        return {
+          endContainer,
+          endOffset: 2,
+          toString: () => "白鹭",
+          comparePoint: (node: Node) => (node === endContainer ? 0 : -1),
+        } as unknown as Range;
+      },
+    });
+    const doc = openFoliateDocument(
+      {
+        sections,
+        resolveCFI,
+        toc: [
+          { href: "past", label: "Earlier" },
+          { href: "now", label: "Here" },
+          { href: "now#later", label: "未来章节标题" },
+          { href: "later", label: "下一章结局" },
+        ],
+      },
+      { fromRange: () => "range", joinIndir: () => through.cfi },
+    );
+    return { doc, through, later, sections };
+  }
+  const request = { query: "白鹭", exact: true, offset: 0 };
+  it("clips the current text node before matching, counting, citing or paging", async () => {
+    const { doc, through, later } = prefixDocument();
+    const page = await doc.searchPrefix?.(request, through);
+    expect(page?.counts).toEqual([1, 2]);
+    expect(page?.results).toMatchObject([
+      { text: "白鹭从湖面飞过", position: "before_page" },
+      { text: "白鹭飞回", position: "before_page" },
+      { text: "白鹭", position: "overlaps_page" },
+    ]);
+    expect(JSON.stringify(page)).not.toMatch(/秘密|未来|结局/);
+    const future = await doc.searchPrefix?.({ ...request, query: "秘密" }, through);
+    expect(future?.totalMatches).toBe(0);
+    expect(later.createDocument).not.toHaveBeenCalled();
+  });
+  it("keeps only verified sections when the visible range does not match", async () => {
+    const { doc, through, later } = prefixDocument();
+    const page = await doc.searchPrefix?.(request, { ...through, visibleText: "different" });
+    expect(page?.counts).toEqual([1, -1]);
+    expect(page?.results).toHaveLength(1);
+    expect(later.createDocument).not.toHaveBeenCalled();
+  });
+  it("does not open any section for a mismatched spine CFI", async () => {
+    const { doc, through, sections } = prefixDocument();
+    await expect(async () =>
+      doc.searchPrefix?.(request, { ...through, cfi: "epubcfi(/6/6!/4/2)" }),
+    ).rejects.toThrow("NO_CURRENT_LOCATION");
+    for (const item of sections) expect(item.createDocument).not.toHaveBeenCalled();
+  });
+});

@@ -76,6 +76,8 @@
     "aborted": "使用者取消了產生"
   },
   "toolLabels": {
+    "searchReadPrefix": "已搜尋至目前頁面 · 找到 {{matches}} 段",
+    "searchReadPrefixPartial": "已讀範圍僅部分可查 · 找到 {{matches}} 段",
     "searchFull": "已搜全書 · 找到 {{matches}} 段",
     "searchPartial": "已搜 {{scanned}}/{{total}} 節 · 找到 {{matches}} 段",
     "searchIndexOnly": "僅搜尋索引",

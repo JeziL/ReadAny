@@ -92,15 +92,11 @@ export function getAvailableTools(options: ToolOptions): ToolDefinition[] {
     ];
   }
   const tools = [createMindmapTool(), createGetSkillsTool()];
-  if (!options.spoilerFree) {
-    tools.unshift(
-      ...createReadingTools({
-        ...options,
-        bookId,
-        sources: options.sources ?? new ReadingSources(),
-      }),
-      createGetAnnotationsTool(bookId),
-    );
-  }
-  return tools;
+  const reading = createReadingTools({
+    ...options,
+    bookId,
+    sources: options.sources ?? new ReadingSources(),
+  });
+  if (!options.spoilerFree) reading.push(createGetAnnotationsTool(bookId));
+  return [...reading, ...tools];
 }

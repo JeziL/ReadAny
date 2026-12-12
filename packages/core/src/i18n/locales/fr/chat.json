@@ -76,6 +76,8 @@
     "aborted": "Génération arrêtée par l'utilisateur"
   },
   "toolLabels": {
+    "searchReadPrefix": "Jusqu’à la page actuelle · {{matches}} résultats",
+    "searchReadPrefixPartial": "Recherche partielle dans les pages lues · {{matches}} résultats",
     "searchFull": "Texte intégral · {{matches}} passages trouvés",
     "searchPartial": "{{scanned}}/{{total}} sections · {{matches}} passages trouvés",
     "searchIndexOnly": "Index uniquement",

@@ -1,5 +1,9 @@
 import { type Chapter, ContentError, type Segment } from "@readany/core/book-content";
-import type { TextSearchPage, TextSearchRequest } from "@readany/core/book-content/search";
+import type {
+  ReadBoundary,
+  TextSearchPage,
+  TextSearchRequest,
+} from "@readany/core/book-content/search";
 import type { ChapterData } from "@readany/core/rag";
 import { Asset } from "expo-asset";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -33,6 +37,7 @@ type ContentResult = Chapter[] | Segment[] | TextSearchPage;
 
 interface ContentRequest {
   search?: TextSearchRequest;
+  readThrough?: ReadBoundary;
   documentId: string;
   chapterId?: string;
   base64?: string;

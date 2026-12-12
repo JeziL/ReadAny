@@ -80,7 +80,6 @@ export function ChatInput({
     setInputHeight(SINGLE_LINE_INPUT_HEIGHT);
     setText("");
     setDeepThinking(false);
-    setSpoilerFree(false);
   }, [text, deepThinking, spoilerFree, quotes, onSend]);
 
   const handleTextChange = useCallback((nextText: string) => {

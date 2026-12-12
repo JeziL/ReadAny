@@ -19,6 +19,7 @@ interface Options {
   bookId: string;
   book?: Book | null;
   snapshot?: ReadingContext | null;
+  spoilerFree?: boolean;
   isVectorized: boolean;
   sources: ReadingSources;
   signal?: AbortSignal;
@@ -45,6 +46,7 @@ async function openDocument(options: Options): Promise<BookDocument> {
   if (!book || book.deletedAt || book.id !== options.bookId)
     throw new ContentError("BOOK_UNAVAILABLE");
   if (book.format === "epub") return openEpubDocument(book);
+  if (options.spoilerFree) throw new ContentError("PREFIX_SEARCH_UNAVAILABLE");
   // Compatibility adapter for formats without a lazy spine reader yet.
   const chapters = await fallbackContentService.getChapters(book);
   return {
@@ -85,8 +87,16 @@ function takePrefix(text: string, budget: number) {
 }
 
 export function createReadingTools(options: Options): ToolDefinition[] {
-  const { bookId, signal, sources } = options;
+  const { bookId, signal, sources, spoilerFree } = options;
   const snapshot = options.snapshot?.bookId === bookId ? options.snapshot : null;
+  const through =
+    spoilerFree && snapshot && snapshot.currentChapter.index >= 0 && snapshot.currentPosition?.cfi
+      ? {
+          sectionIndex: snapshot.currentChapter.index,
+          cfi: snapshot.currentPosition.cfi,
+          visibleText: snapshot.surroundingText,
+        }
+      : undefined;
   let document: Promise<BookDocument> | undefined;
   function open() {
     document ??= openDocument(options).catch((error) => {
@@ -118,7 +128,7 @@ export function createReadingTools(options: Options): ToolDefinition[] {
     const sourceId = sources.add(bookId, title, sectionIndex, text, cfi);
     const chapter = doc.chapters.find((c) => c.id === chapterId);
     if (sourceId && chapter) locations.set(sourceId, { chapter, excerpt: { text, cfi } });
-    return { chapterId, title, text, sourceId };
+    return { chapterId, title, text, sourceId, position: hit.position };
   }
   function addSource(chapter: Chapter, index: number, text: string, cfi?: string) {
     const sourceId = sources.add(bookId, chapter.title, chapter.start, text, cfi);
@@ -142,6 +152,7 @@ export function createReadingTools(options: Options): ToolDefinition[] {
   }
   const cursor = {
     type: "string" as const,
+    nullable: true,
     description: "Opaque nextCursor from the preceding page of this request.",
   };
   const tools: ToolDefinition[] = [
@@ -285,14 +296,16 @@ export function createReadingTools(options: Options): ToolDefinition[] {
     },
     {
       name: "search_book",
-      description:
-        "Search the whole book. totalMatches counts matching paragraphs, not occurrences. Results are paged in reading order. lastMatch previews the end of the matches. related is a separate ranked index sample. Only coverage.complete proves all text sections were scanned. Set exact for a literal phrase without related results.",
+      description: spoilerFree
+        ? "Search earlier chapters and the current chapter up to the visible page at send time. Find previous mentions of names, words or phrases. Later text is excluded. before_page marks earlier paragraphs, overlaps_page includes the visible page. Results are in reading order. totalMatches counts matching paragraphs in this range."
+        : "Search the whole book. totalMatches counts matching paragraphs, not occurrences. Results are paged in reading order. lastMatch previews the end of the matches. related is a separate ranked index sample. Only coverage.complete proves all text sections were scanned. Set exact for a literal phrase without related results.",
       parameters: {
         query: { type: "string", description: "Text or topic to find", required: true },
-        exact: { type: "boolean", description: "Literal phrase in reading order" },
+        exact: { type: "boolean", nullable: true, description: "Literal phrase in reading order" },
         cursor,
       },
       async execute(args) {
+        if (spoilerFree && !through) throw new ContentError("NO_CURRENT_LOCATION");
         const query = String(args.query ?? "").trim();
         if (!query) throw new ContentError("EMPTY_QUERY");
         const exact = args.exact === true;
@@ -300,14 +313,18 @@ export function createReadingTools(options: Options): ToolDefinition[] {
         const { index: offset } = resume(key, args.cursor);
         const counts = offset ? searchCounts.get(key) : undefined;
         const ranked =
-          options.isVectorized && !exact && !offset
+          !spoilerFree && options.isVectorized && !exact && !offset
             ? rankedPassages(bookId, query)
             : Promise.resolve([]);
         const scan = async () => {
           const doc = await open();
           checkSignal();
-          const page = await searchDocument(doc, { query, exact, offset, counts }, signal);
-          return { doc, page };
+          const request = { query, exact, offset, counts };
+          if (spoilerFree) {
+            if (!through || !doc.searchPrefix) throw new ContentError("PREFIX_SEARCH_UNAVAILABLE");
+            return { doc, page: await doc.searchPrefix(request, through, signal) };
+          }
+          return { doc, page: await searchDocument(doc, request, signal) };
         };
         const [raw, hits] = await Promise.all([scan().catch((error) => ({ error })), ranked]);
         checkSignal();
@@ -339,7 +356,7 @@ export function createReadingTools(options: Options): ToolDefinition[] {
           status: "ok",
           order: "document",
           coverage: {
-            scope: "book",
+            scope: spoilerFree ? "read_prefix" : "book",
             complete: !skipped.length,
             scanned: page.counts.length - skipped.length,
             total: page.counts.length,
@@ -354,7 +371,8 @@ export function createReadingTools(options: Options): ToolDefinition[] {
       },
     },
   ];
-  return tools.map((tool) => ({
+  const allowed = spoilerFree ? tools.filter((tool) => tool.name === "search_book") : tools;
+  return allowed.map((tool) => ({
     ...tool,
     async execute(args) {
       try {

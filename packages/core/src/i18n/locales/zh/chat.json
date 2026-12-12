@@ -79,6 +79,8 @@
     "aborted": "用户取消了生成"
   },
   "toolLabels": {
+    "searchReadPrefix": "已搜至当前页 · 命中 {{matches}} 段",
+    "searchReadPrefixPartial": "已读范围仅部分可查 · 命中 {{matches}} 段",
     "searchFull": "已搜全书 · 命中 {{matches}} 段",
     "searchPartial": "已搜 {{scanned}}/{{total}} 节 · 命中 {{matches}} 段",
     "searchIndexOnly": "仅搜索了索引",
