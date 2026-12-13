@@ -32,7 +32,7 @@ export interface BookDocument {
   read(chapterId: string): Promise<Segment[]>;
 }
 
-type OpenDocument = (book: Book) => Promise<BookDocument>;
+type OpenDocument = (book: Book, signal?: AbortSignal) => Promise<BookDocument>;
 
 let openEpub: OpenDocument | undefined;
 
@@ -43,9 +43,9 @@ export function registerEpubReader(open: OpenDocument) {
   };
 }
 
-export function openEpubDocument(book: Book) {
+export function openEpubDocument(book: Book, signal?: AbortSignal) {
   if (!openEpub) throw new ContentError("PROVIDER_NOT_READY", true);
-  return openEpub(book);
+  return openEpub(book, signal);
 }
 
 export class ContentError extends Error {

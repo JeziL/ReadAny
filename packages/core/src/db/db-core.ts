@@ -781,9 +781,17 @@ export async function initLocalDatabase(): Promise<void> {
       model_id TEXT NOT NULL,
       endpoint TEXT,
       dimensions INTEGER NOT NULL,
+      file_hash TEXT,
       created_at INTEGER NOT NULL
     )
   `);
+
+      const columns = await database.select<{ name: string }>(
+        "PRAGMA table_info(vector_index_provenance)",
+      );
+      if (!columns.some((column) => column.name === "file_hash")) {
+        await database.execute("ALTER TABLE vector_index_provenance ADD COLUMN file_hash TEXT");
+      }
 
       try {
         await database.execute(

@@ -154,6 +154,43 @@ describe("readingContextService", () => {
     expect(getReadingContextSnapshot("a")).toBeNull();
   });
 
+  it("keeps same-book readers isolated and rejects delayed versions", async () => {
+    const base = { bookId: "a", readerSessionId: "left", fileHash: "v1", revision: 3 };
+    await readingContextService.updateContext({ ...base, surroundingText: "left page" });
+    await readingContextService.updateContext({
+      ...base,
+      readerSessionId: "right",
+      surroundingText: "right page",
+    });
+    readingContextService.updateSelection(
+      { text: "left selection", chapterIndex: 1, chapterTitle: "VI", cfi: "loc" },
+      "a",
+      "left",
+    );
+    await readingContextService.updateContext({
+      ...base,
+      revision: 2,
+      surroundingText: "old page",
+    });
+    expect(getReadingContextSnapshot("a")).toBeNull();
+    expect(getReadingContextSnapshot("a", "left")).toMatchObject({
+      surroundingText: "left page",
+      selection: { text: "left selection" },
+    });
+    expect(getReadingContextSnapshot("a", "right")?.selection).toBeUndefined();
+    await readingContextService.updateContext({ ...base, fileHash: "v2", revision: 5 });
+    expect(getReadingContextSnapshot("a", "left")?.selection).toBeUndefined();
+    readingContextService.clearContext("a", "left");
+    expect(getReadingContextSnapshot("a", "left")).toBeNull();
+    expect(getReadingContextSnapshot("a", "right")?.surroundingText).toBe("right page");
+    await readingContextService.flushSnapshot();
+    const cli = JSON.parse(
+      await readFile(join(root, "readany-store", "reader-context.json"), "utf8"),
+    );
+    expect(cli.readerSessionId).toBeUndefined();
+    expect(cli.fileHash).toBeUndefined();
+  });
+
   it("persists the latest context snapshot to disk", async () => {
     await readingContextService.updateContext({
       bookId: "book-1",

@@ -72,7 +72,7 @@ async function processQueue() {
       await triggerVectorizeBook(book.id, book.filePath, chapters, (progress) => {
         const pct = progress.totalChunks > 0 ? progress.processedChunks / progress.totalChunks : 0;
         callback?.(book.id, { status: "vectorizing", progress: pct });
-      });
+      }, book.fileHash);
 
       callback?.(book.id, { status: "completed", progress: 1 });
     } catch (err) {

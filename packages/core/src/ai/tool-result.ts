@@ -16,6 +16,12 @@ export function getToolResultError(result: unknown): string | null {
 
   if (typeof result === "object") {
     const record = result as Record<string, unknown>;
+    if (record.status === "error")
+      return (
+        readStringField(result, "message") ||
+        readStringField(result, "code") ||
+        "Tool execution failed"
+      );
     if (record.success === false) {
       return (
         readStringField(result, "message") ||

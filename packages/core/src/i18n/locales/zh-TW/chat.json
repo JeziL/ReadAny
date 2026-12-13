@@ -1,5 +1,12 @@
 {
   "chat": {
+    "partialLibraryChange": "批次修改可能只完成一部分，已完成的修改會保留。",
+    "attachBook": "附加本書上下文",
+    "selectedText": "已選文字",
+    "nativeTools": "允許模型呼叫工具",
+    "contextTokens": "上下文視窗（Token）",
+    "excerptsOnly": "工具已關閉，僅使用已提供的內容",
+    "citationOpenFailed": "來源無法使用或書籍已換版，請重新定位。",
     "confirmLibraryChange": "允許 AI 修改書庫嗎？",
     "history": "歷史紀錄",
     "newChat": "新對話",

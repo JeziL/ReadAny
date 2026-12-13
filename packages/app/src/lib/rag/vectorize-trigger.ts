@@ -32,6 +32,7 @@ export async function triggerVectorizeBook(
 
   // Build platform-agnostic config from Zustand store
   const config: VectorizeTriggerConfig = {
+    fileHash: useLibraryStore.getState().books.find((book) => book.id === bookId)?.fileHash,
     vectorModelEnabled: vmState.vectorModelEnabled,
     vectorModelMode: vmState.vectorModelMode,
     selectedBuiltinModelId: vmState.selectedBuiltinModelId,

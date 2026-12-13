@@ -15,7 +15,10 @@ function parseToolResult(result: unknown): Record<string, unknown> | null {
   return result && typeof result === "object" ? (result as Record<string, unknown>) : null;
 }
 
-function findCitationIndexFromToolCalls(entry: any, toolCalls: any[] | undefined): number | undefined {
+function findCitationIndexFromToolCalls(
+  entry: any,
+  toolCalls: any[] | undefined,
+): number | undefined {
   if (!toolCalls) return undefined;
   for (const tc of toolCalls) {
     if (tc.name !== "addCitation") continue;
@@ -126,12 +129,22 @@ export function convertToMessageV2(messages: any[]): MessageV2[] {
               id: entry.id,
               type: "citation",
               bookId: entry.bookId,
+              fileHash: entry.fileHash,
               chapterTitle: entry.chapterTitle,
               chapterIndex: entry.chapterIndex,
               cfi: entry.cfi,
               text: entry.text,
               citationIndex:
                 entry.citationIndex ?? findCitationIndexFromToolCalls(entry, m.toolCalls),
+              status: "completed",
+              createdAt: m.createdAt,
+            });
+            break;
+          case "aborted":
+            parts.push({
+              id: entry.id,
+              type: "aborted",
+              reason: entry.text,
               status: "completed",
               createdAt: m.createdAt,
             });
@@ -163,7 +176,7 @@ export function convertToMessageV2(messages: any[]): MessageV2[] {
 
     // Add reasoning parts
     if (m.reasoning && m.reasoning.length > 0) {
-      m.reasoning.forEach((r: any) => {
+      for (const r of m.reasoning) {
         parts.push({
           id: r.id || `reasoning-${Date.now()}`,
           type: "reasoning",
@@ -172,12 +185,12 @@ export function convertToMessageV2(messages: any[]): MessageV2[] {
           status: "completed",
           createdAt: r.timestamp || m.createdAt,
         });
-      });
+      }
     }
 
     // Add tool call parts
     if (m.toolCalls && m.toolCalls.length > 0) {
-      m.toolCalls.forEach((tc: any) => {
+      for (const tc of m.toolCalls) {
         parts.push({
           id: tc.id,
           type: "tool_call",
@@ -188,7 +201,20 @@ export function convertToMessageV2(messages: any[]): MessageV2[] {
           status: tc.status || "completed",
           createdAt: m.createdAt,
         });
-      });
+      }
+    }
+
+    if (Array.isArray(m.citations)) {
+      for (const [i, citation] of m.citations.entries()) {
+        parts.push({
+          ...citation,
+          id: citation.id || `citation-${m.id}-${i}`,
+          type: "citation",
+          citationIndex: citation.citationIndex ?? i + 1,
+          status: "completed",
+          createdAt: m.createdAt,
+        });
+      }
     }
 
     // Add text part

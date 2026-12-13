@@ -244,7 +244,12 @@ describe("streamReadingAgent tool registration", () => {
     vi.useFakeTimers();
     const result = registeredTool.func({});
     const pending = expect(result).resolves.toBe(
-      JSON.stringify({ error: 'Tool "slowTool" timed out after 1s' }),
+      JSON.stringify({
+        status: "error",
+        code: "TIMEOUT",
+        retryable: true,
+        error: 'Tool "slowTool" timed out after 1s',
+      }),
     );
     await vi.advanceTimersByTimeAsync(1_000);
 

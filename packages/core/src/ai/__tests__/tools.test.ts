@@ -200,6 +200,10 @@ describe("getAvailableTools", () => {
       controller.abort();
       return true;
     });
+    vi.mocked(getGroups).mockResolvedValue([
+      { id: "g1", name: "Fiction", sortOrder: 0, createdAt: 0, updatedAt: 0 },
+    ]);
+    vi.mocked(getBooks).mockResolvedValue([]);
     const args = { action: "delete", groupId: "g1", reasoning: "not part of the change" };
     for (const confirm of [async () => false, confirmChange]) {
       const tools = getAvailableTools({
@@ -215,7 +219,9 @@ describe("getAvailableTools", () => {
     }
     expect(confirmChange).toHaveBeenCalledWith("manageBookGroups", {
       action: "delete",
-      groupId: "g1",
+      count: 1,
+      partialFailurePossible: true,
+      changes: [{ id: "g1", before: "Fiction", after: null }],
     });
     expect(deleteGroup).not.toHaveBeenCalled();
   });
@@ -230,7 +236,7 @@ describe("getAvailableTools", () => {
     expect(deleteGroup).not.toHaveBeenCalled();
   });
 
-  it("should include custom skill tools", () => {
+  it("lists custom templates without changing native tool schemas or permissions", async () => {
     const skill = {
       id: "custom-skill",
       name: "My Skill",
@@ -245,11 +251,10 @@ describe("getAvailableTools", () => {
       updatedAt: Date.now(),
     };
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [skill] });
-    const skillTool = findTool(tools, "custom-skill");
-    expect(skillTool).toBeDefined();
-    expect(skillTool.description).toContain("My Skill");
-    expect(skillTool.parameters).toHaveProperty("input");
-    expect(skillTool.parameters.reasoning.required).toBeFalsy();
+    expect(tools.some((tool) => tool.name === skill.id)).toBe(false);
+    expect(await findTool(tools, "getSkills").execute({})).toEqual({
+      availableSkills: [{ id: skill.id, name: skill.name, description: skill.description }],
+    });
     const bookTools = getAvailableTools({
       bookId: "book",
       isVectorized: false,
@@ -263,7 +268,10 @@ describe("getAvailableTools", () => {
         { ...skill, id: "disabled", enabled: false },
       ],
     });
-    expect(bookTools.filter((t) => t.name === skill.id)).toHaveLength(1);
+    expect(bookTools.filter((t) => t.name === skill.id)).toHaveLength(0);
+    expect(await findTool(bookTools, "getSkills").execute({ skillId: "disabled" })).toHaveProperty(
+      "error",
+    );
     expect(bookTools.filter((t) => t.name === "search_book")).toHaveLength(1);
     expect(bookTools.some((t) => ["getAnnotations", "tagBooks", "disabled"].includes(t.name))).toBe(
       false,
@@ -1019,7 +1027,7 @@ describe("addCitation tool", () => {
   });
 
   it("should use endCfi when quote is in second half (no segmentCfis)", async () => {
-    const longContent = "A".repeat(200) + "target text";
+    const longContent = `${"A".repeat(200)}target text`;
     vi.mocked(getChunks).mockResolvedValue([
       makeChunk({
         chapterIndex: 0,
@@ -1765,10 +1773,10 @@ describe("searchAllNotes tool", () => {
 });
 
 // ============================================
-// skillToTool (tested via getAvailableTools)
+// Load a template by ID
 // ============================================
-describe("skillToTool conversion", () => {
-  it("should convert skill to tool and return skill metadata on execute", async () => {
+describe("custom skill lookup", () => {
+  it("loads only the chosen template and its parameter definitions", async () => {
     const skill = {
       id: "my-skill",
       name: "My Custom Skill",
@@ -1784,14 +1792,88 @@ describe("skillToTool conversion", () => {
     };
 
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [skill] });
-    const tool = findTool(tools, "my-skill");
-
-    expect(tool.description).toContain("My Custom Skill");
-    expect(tool.parameters.topic).toBeDefined();
-
-    const result = (await tool.execute({ reasoning: "test", topic: "AI" })) as any;
-    expect(result.skillId).toBe("my-skill");
-    expect(result.skillPrompt).toBe("Follow these steps...");
-    expect(result.args.topic).toBe("AI");
+    const tool = findTool(tools, "getSkills");
+    expect(await tool.execute({ skillId: "my-skill" })).toMatchObject({
+      skillId: skill.id,
+      prompt: skill.prompt,
+      parameters: skill.parameters,
+    });
+    expect(await tool.execute({ skillId: "my" })).toMatchObject({ code: "SKILL_UNAVAILABLE" });
   });
+});
+
+describe("library change proposals", () => {
+  beforeEach(() => vi.clearAllMocks());
+  const args = { bookId: "b1", action: "setBookTags", tags: '["new"]' };
+  const tags = (confirmChange: () => Promise<boolean>) =>
+    findTool(
+      getAvailableTools({ isVectorized: false, enabledSkills: [], confirmChange }),
+      "manageBookTags",
+    );
+
+  it("previews the exact change and rejects a stale confirmation", async () => {
+    vi.mocked(getBook)
+      .mockResolvedValueOnce(makeBook({ id: "b1", tags: ["old"] }) as any)
+      .mockResolvedValueOnce(makeBook({ id: "b1", tags: ["changed"] }) as any);
+    const confirm = vi.fn(async () => true);
+    expect(await tags(confirm).execute(args)).toMatchObject({ error: "CHANGE_STALE" });
+    expect(confirm).toHaveBeenCalledWith(
+      "manageBookTags",
+      expect.objectContaining({
+        count: 1,
+        changes: [
+          expect.objectContaining({
+            id: "b1",
+            before: { tags: ["old"] },
+            after: { tags: ["new"] },
+          }),
+        ],
+      }),
+    );
+    expect(updateBook).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    "deduplicates simultaneous and replayed proposals after approval %s",
+    async (allowed) => {
+      vi.mocked(getBook).mockResolvedValue(makeBook({ id: "b1" }) as any);
+      const confirm = vi.fn(async () => allowed);
+      const tool = tags(confirm);
+      await Promise.all([tool.execute(args), tool.execute({ ...args, reasoning: "duplicate" })]);
+      await tool.execute(args);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(updateBook).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    },
+  );
+
+  it("validates the whole batch before confirmation", async () => {
+    const confirm = vi.fn(async () => true);
+    const result = await tags(confirm).execute({ ...args, tags: '["valid",42]' });
+    expect(result).toHaveProperty("error");
+    expect(confirm).not.toHaveBeenCalled();
+    expect(updateBook).not.toHaveBeenCalled();
+  });
+});
+
+it("expires an approval without committing a delayed change", async () => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  try {
+    vi.mocked(getBook).mockResolvedValue(makeBook({ id: "one" }) as any);
+    const tools = getAvailableTools({
+      isVectorized: false,
+      enabledSkills: [],
+      confirmChange: async () => {
+        vi.advanceTimersByTime(121000);
+        return true;
+      },
+    });
+    const tool = findTool(tools, "manageBookTags");
+    expect(
+      await tool.execute({ bookId: "one", action: "setBookTags", tags: '["x"]' }),
+    ).toMatchObject({ error: "CHANGE_EXPIRED" });
+    expect(updateBook).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

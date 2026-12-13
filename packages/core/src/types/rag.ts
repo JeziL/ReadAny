@@ -53,6 +53,7 @@ export interface EmbeddingProvenance {
 }
 
 export interface VectorIndexProvenance extends EmbeddingProvenance {
+  fileHash?: string;
   bookId: string;
   createdAt: number;
 }

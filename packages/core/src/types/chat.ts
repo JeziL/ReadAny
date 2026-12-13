@@ -14,6 +14,8 @@ export interface AttachedQuote {
 export type MessageRole = "user" | "assistant" | "system";
 
 export interface Citation {
+  fileHash?: string;
+  citationIndex?: number;
   id: string;
   bookId: string;
   chapterTitle: string;
@@ -59,7 +61,7 @@ export interface Message {
 
 /** Records the order of parts as they appeared during streaming */
 export interface PartsOrderEntry {
-  type: "text" | "quote" | "reasoning" | "tool_call" | "citation" | "mindmap";
+  type: "text" | "quote" | "reasoning" | "tool_call" | "citation" | "mindmap" | "aborted";
   id: string;
   /** For text parts, stores the text content so we can reconstruct separate text segments */
   text?: string;
@@ -68,6 +70,7 @@ export interface PartsOrderEntry {
   chapterTitle?: string;
   chapterIndex?: number;
   cfi?: string;
+  fileHash?: string;
   citationIndex?: number;
   title?: string;
   markdown?: string;
@@ -86,6 +89,9 @@ export interface Thread {
 }
 
 export interface ReadingContext {
+  readerSessionId?: string;
+  fileHash?: string;
+  revision?: number;
   bookId: string;
   bookTitle: string;
   currentChapter: {
@@ -157,6 +163,8 @@ export interface AIEndpoint {
   models: string[];
   modelsFetched: boolean;
   modelsFetching?: boolean;
+  supportsTools?: boolean;
+  contextWindow?: number;
 }
 
 export interface AIConfig {

@@ -803,6 +803,8 @@ export interface FoliateViewerHandle {
 }
 
 interface FoliateViewerProps {
+  readerSessionId: string;
+  fileHash?: string;
   bookKey: string;
   bookDoc: BookDoc;
   format: BookFormat;
@@ -840,6 +842,8 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
   function FoliateViewer(
     {
       bookKey,
+      readerSessionId,
+      fileHash,
       bookDoc,
       format,
       viewSettings,
@@ -2116,7 +2120,7 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
     const docLoadHandlerRef = useRef(docLoadHandlerImpl);
     docLoadHandlerRef.current = docLoadHandlerImpl;
 
-    useEffect(() => () => readingContextService.clearContext(bookKey), [bookKey]);
+    useEffect(() => () => readingContextService.clearContext(bookKey, readerSessionId), [bookKey, readerSessionId]);
 
     // --- Relocate handler ---
     const relocateHandlerImpl = useCallback(
@@ -2151,6 +2155,8 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
           const surroundingText = detail.range?.toString().trim().slice(0, 2000) || "";
           readingContextService.updateContext({
             bookId: bookKey,
+            readerSessionId,
+            fileHash,
             currentChapter: {
               index: detail.section?.current ?? -1,
               title: detail.tocItem?.label || "",
@@ -2164,7 +2170,7 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
           });
         }
       },
-      [onRelocate, bookKey],
+      [onRelocate, bookKey, readerSessionId, fileHash],
     );
     const relocateHandlerRef = useRef(relocateHandlerImpl);
     relocateHandlerRef.current = relocateHandlerImpl;
@@ -2621,7 +2627,7 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
         };
 
         const handleSelectionChange = () => {
-          if (doc.getSelection()?.isCollapsed) readingContextService.clearSelection(bookKey);
+          if (doc.getSelection()?.isCollapsed) readingContextService.clearSelection(bookKey, readerSessionId);
           if (!supportsCrossPageSelection()) return;
 
           const view = viewRef.current;
@@ -2684,7 +2690,7 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
         doc.addEventListener("selectstart", handleSelectStart);
         doc.addEventListener("selectionchange", handleSelectionChange);
       },
-      [bookKey],
+      [bookKey, readerSessionId],
     );
 
     const getSelectionFromView = useCallback(
@@ -2763,15 +2769,16 @@ export const FoliateViewer = forwardRef<FoliateViewerHandle, FoliateViewerProps>
               text,
               cfi,
               chapterIndex,
-              chapterTitle: readingContextService.getContext(bookKey)?.currentChapter.title || "",
+              chapterTitle: readingContextService.getContext(bookKey, readerSessionId)?.currentChapter.title || "",
             },
             bookKey,
+            readerSessionId,
           );
         }
 
         return { text, cfi, chapterIndex, rects: offsetRects, range };
       },
-      [bookKey],
+      [bookKey, readerSessionId],
     );
 
     // Bind foliate events (use viewReady state to ensure re-bind after view creation)

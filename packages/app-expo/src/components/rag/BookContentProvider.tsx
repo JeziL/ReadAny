@@ -70,15 +70,17 @@ export function BookContentProvider({ children }: { children: ReactNode }) {
     // and reopen on eviction without sending the book on each range read.
     let activeId: string | undefined;
     let queue = Promise.resolve();
-    const unregister = registerEpubReader(async (book) => {
+    const unregister = registerEpubReader(async (book, turnSignal) => {
       const file = await localFile(book);
       const documentId = JSON.stringify([book.id, book.fileHash, file.size, file.modificationTime]);
       function request(
         options: { chapterId?: string; search?: TextSearchRequest; readThrough?: ReadBoundary },
-        signal?: AbortSignal,
+        signal = turnSignal,
       ) {
         const result = queue.then(async () => {
           if (signal?.aborted) throw new ContentError("CANCELLED");
+          if (!file.exists || JSON.stringify([book.id, book.fileHash, file.size, file.modificationTime]) !== documentId)
+            throw new ContentError("FILE_UNAVAILABLE");
           const base64 = activeId === documentId ? undefined : await file.base64();
           try {
             const data = await extractor().readContent({ documentId, ...options, base64 }, signal);

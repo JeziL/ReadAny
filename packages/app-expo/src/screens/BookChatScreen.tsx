@@ -1,3 +1,4 @@
+import { canOpenCitation } from "@readany/core/ai/reading-sources";
 import { openMobileBook } from "@/lib/library/open-mobile-book";
 import type { RootStackParamList } from "@/navigation/RootNavigator";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -31,7 +32,7 @@ import { resolveActiveAIConfig } from "@/lib/ai/resolve-active-ai-config";
 import { useLibraryStore } from "@/stores";
 import { useChatStore } from "@/stores/chat-store";
 import { useSettingsStore } from "@/stores/settings-store";
-import { getReadingContextSnapshot } from "@readany/core/ai/reading-context-service";
+import { getReadingContextSnapshot, useReadingContext } from "@readany/core/ai/reading-context-service";
 import { getPlatformService } from "@readany/core/services";
 import type { AttachedQuote } from "@readany/core/types";
 import type { CitationPart, MessageV2 } from "@readany/core/types/message";
@@ -78,7 +79,7 @@ const THINK_DARK_PNG = require("../../assets/think-dark.png");
 type Props = NativeStackScreenProps<RootStackParamList, "BookChat">;
 
 export function BookChatScreen({ route, navigation }: Props) {
-  const { bookId, selectedText, chapterTitle } = route.params;
+  const { bookId, readerSessionId, selectedText, chapterTitle } = route.params;
   const { t } = useTranslation();
   const colors = useColors();
   const { isDark } = useTheme();
@@ -229,9 +230,11 @@ export function BookChatScreen({ route, navigation }: Props) {
     });
   }, [backdropAnim, isTabletLandscape, sidebarAnim, sidebarWidth]);
 
+  const reading = useReadingContext(bookId, readerSessionId);
+  const [detached, setDetached] = useState(false);
   // Streaming chat
   const { isStreaming, currentMessage, currentStep, error, sendMessage, stopStream } =
-    useStreamingChat({ book, bookId });
+    useStreamingChat({ book, bookId, readerSessionId, detached });
 
   const messagesV2: MessageV2[] = useMemo(() => {
     if (!activeThread) return [];
@@ -245,10 +248,12 @@ export function BookChatScreen({ route, navigation }: Props) {
     [activeCurrentMessage, isStreaming, messagesV2],
   );
 
+  const excerptsOnly = useSettingsStore((state) =>
+    state.aiConfig.endpoints.find((ep) => ep.id === state.aiConfig.activeEndpointId)?.supportsTools === false);
   const [protectReading, setProtectReading] = useState(false);
   const handleSend = useCallback(
     async (text: string, deepThinking: boolean, spoilerFree: boolean, quotes?: AttachedQuote[]) => {
-      const snapshot = getReadingContextSnapshot(bookId);
+      const snapshot = getReadingContextSnapshot(bookId, readerSessionId);
       const state = useSettingsStore.getState();
       const resolvedAIConfig = await resolveActiveAIConfig(state);
 
@@ -276,7 +281,7 @@ export function BookChatScreen({ route, navigation }: Props) {
         snapshot,
       );
     },
-    [bookId, navigation, sendMessage, t],
+    [bookId, readerSessionId, navigation, sendMessage, t],
   );
 
   const handleNewThread = useCallback(async () => {
@@ -322,25 +327,15 @@ export function BookChatScreen({ route, navigation }: Props) {
 
   const handleCitationClick = useCallback(
     (citation: CitationPart) => {
-      if (citation.bookId === bookId && citation.cfi) {
-        void openMobileBook({
-          bookId,
-          navigation,
-          t,
-          cfi: citation.cfi,
-          highlight: true,
-        });
-      } else if (citation.bookId) {
-        void openMobileBook({
-          bookId: citation.bookId,
-          navigation,
-          t,
-          cfi: citation.cfi,
-          highlight: true,
-        });
+      if (!canOpenCitation(book, citation)) {
+        Alert.alert(t("chat.citationOpenFailed", "无法打开这条引用"));
+        return;
       }
+      const page = /^page:(\d+)$/.exec(citation.cfi);
+      const cfi = page ? `epubcfi(/6/${Number(page[1]) * 2})` : citation.cfi;
+      void openMobileBook({ bookId, navigation, t, cfi, highlight: !page });
     },
-    [bookId, navigation, t],
+    [book, bookId, navigation, t],
   );
 
   const handleSelectThread = useCallback(
@@ -590,6 +585,15 @@ export function BookChatScreen({ route, navigation }: Props) {
                 </TouchableWithoutFeedback>
               )}
             </View>
+            <TouchableOpacity accessibilityRole="button" accessibilityState={{selected: !detached}}
+              onPress={() => setDetached((value) => !value)}
+              style={{alignSelf:"flex-start", maxWidth:"92%", marginHorizontal:16, paddingVertical:6, paddingHorizontal:10, borderRadius:8, backgroundColor: colors.muted}}>
+              <Text numberOfLines={1} style={{color:colors.mutedForeground,fontSize:12}}>
+                {detached ? `+ ${t("chat.attachBook")}` :
+                  [book?.meta.title, reading?.currentChapter.title, reading?.selection && t("chat.selectedText")].filter(Boolean).join(" · ") + "  ×"}
+              </Text>
+            </TouchableOpacity>
+            {!detached && excerptsOnly && <Text style={{ color: colors.mutedForeground, paddingHorizontal: 16, fontSize: 12 }}>{t("chat.excerptsOnly")}</Text>}
             <ChatInput
               spoilerFree={protectReading}
               onSpoilerFreeChange={setProtectReading}

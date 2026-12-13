@@ -679,6 +679,7 @@ export const extractPDFChapters = async (file, options = {}) => {
       chapters.push({
         index: i,
         title: `Page ${pageNumber}`,
+        totalPages: pdf.numPages,
         content: normalized,
         segments: [{ text: normalized, cfi }],
       });

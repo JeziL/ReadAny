@@ -1,12 +1,25 @@
 import type { Part, ToolCallPart } from "../types/message";
 import { getToolResultError } from "./tool-result";
 
+function persistedProgress(part: ToolCallPart) {
+  const result = part.result;
+  if (!result || typeof result !== "object") return undefined;
+  const data = result as Record<string, unknown>;
+  if (["read_chapter", "read_passage", "search_book", "get_toc"].includes(part.name)) {
+    const { status, chapterId, title, fileHash, coverage, count, totalMatches, code } = data;
+    return { status, chapterId, title, fileHash, coverage, count, totalMatches, code };
+  }
+  // Mind maps have their own part. Never persist raw notes, skill prompts or write payloads.
+  const { success, total, found, movedCount } = data;
+  return { success, total, found, movedCount };
+}
+
 export function toolCallPartToMessageToolCall(part: ToolCallPart) {
   return {
     id: part.id,
     name: part.name,
-    args: part.args,
-    result: part.result,
+    args: {},
+    result: persistedProgress(part),
     status: part.status,
     error: part.error,
     notice: part.notice,

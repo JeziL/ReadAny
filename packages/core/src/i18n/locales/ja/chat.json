@@ -1,5 +1,12 @@
 {
   "chat": {
+    "partialLibraryChange": "途中で失敗した場合も、完了した変更は保持されます。",
+    "attachBook": "本のコンテキストを追加",
+    "selectedText": "選択したテキスト",
+    "nativeTools": "ツールの使用を許可",
+    "contextTokens": "コンテキスト長（トークン）",
+    "excerptsOnly": "ツールはオフです。提供された内容のみ使用します。",
+    "citationOpenFailed": "参照元が見つからないか、書籍が変更されました。",
     "confirmLibraryChange": "AI によるライブラリの変更を許可しますか？",
     "history": "履歴",
     "newChat": "新しいチャット",

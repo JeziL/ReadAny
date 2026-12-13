@@ -1,5 +1,12 @@
 {
   "chat": {
+    "partialLibraryChange": "일괄 작업이 중단되더라도 완료된 변경 사항은 유지됩니다.",
+    "attachBook": "책 컨텍스트 추가",
+    "selectedText": "선택한 텍스트",
+    "nativeTools": "도구 호출 허용",
+    "contextTokens": "컨텍스트 창(토큰)",
+    "excerptsOnly": "도구가 꺼져 있습니다. 제공된 내용만 사용합니다.",
+    "citationOpenFailed": "출처를 사용할 수 없거나 책이 변경되었습니다.",
     "confirmLibraryChange": "AI가 서재를 변경하도록 허용할까요?",
     "history": "기록",
     "newChat": "새 대화",

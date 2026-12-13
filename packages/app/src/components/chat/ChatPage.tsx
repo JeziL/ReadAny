@@ -1,3 +1,5 @@
+import { formatLibraryProposal } from "@readany/core/ai/tools/library-plan";
+import { canOpenCitation } from "@readany/core/ai/reading-sources";
 /**
  * ChatPage — standalone full-page chat for general conversations.
  */
@@ -241,7 +243,7 @@ export function ChatPage() {
         [
           t("chat.confirmLibraryChange"),
           t(`toolLabels.${name}`),
-          JSON.stringify(changes, null, 2),
+          formatLibraryProposal(changes, t("chat.partialLibraryChange")),
         ].join("\n\n"),
       ),
   });
@@ -311,9 +313,11 @@ export function ChatPage() {
         return;
       }
 
-      const trimmedCfi = citation.cfi?.trim();
-      const initialCfi = trimmedCfi || `chapter:${Math.max(0, Number(citation.chapterIndex) || 0)}`;
-
+      if (!canOpenCitation(book, citation)) {
+        toast.error(t("chat.citationOpenFailed", "无法打开这条引用"));
+        return;
+      }
+      const initialCfi = citation.cfi.trim();
       const opened = await openDesktopBook({
         book,
         t,

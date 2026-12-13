@@ -189,3 +189,219 @@ it("can list the protected directory and read ten earlier chapters serially in o
     close();
   }
 });
+
+function testTurn(model: FakeStreamingChatModel, supportsTools = true) {
+  vi.mocked(createChatModel).mockResolvedValue(model);
+  const onComplete = vi.fn();
+  const onError = vi.fn();
+  const onAbort = vi.fn();
+  const stream = new StreamingChat();
+  const options = {
+    thread: {
+      id: "t",
+      title: "t",
+      createdAt: 0,
+      updatedAt: 0,
+      bookId: "a",
+      messages: [
+        { id: "q", threadId: "t", role: "user" as const, content: "question", createdAt: 0 },
+      ],
+    },
+    book: { id: "a", meta: { title: "A" }, fileHash: "v2", format: "epub" } as Book,
+    snapshot: {
+      bookId: "a",
+      currentChapter: { title: "VI", index: 5 },
+      currentPosition: { cfi: "epubcfi(/6/12)" },
+      surroundingText: "visible",
+    } as ReadingContext,
+    aiConfig: {
+      activeEndpointId: "e",
+      endpoints: [{ id: "e", supportsTools }],
+      slidingWindowSize: 8,
+    } as AIConfig,
+    semanticContext: null,
+    enabledSkills: [],
+    isVectorized: false,
+    getAvailableTools: vi.fn(getAvailableTools),
+    onToken: vi.fn(),
+    onCitation: vi.fn(),
+    onComplete,
+    onError,
+    onAbort,
+  };
+  return { options, stream };
+}
+
+it("resolves split visible sources on a text-only endpoint without registering tools", async () => {
+  const model = new FakeStreamingChatModel({
+    sleep: 0,
+    chunks: [new AIMessageChunk("Answer [[cur"), new AIMessageChunk("rent]]")],
+  });
+  const { stream, options } = testTurn(model, false);
+  await stream.stream(options);
+  expect(options.onError).not.toHaveBeenCalled();
+  expect(options.getAvailableTools).not.toHaveBeenCalled();
+  expect(options.onComplete).toHaveBeenCalledWith("Answer [1]", undefined);
+  expect(options.onCitation).toHaveBeenCalledWith(
+    expect.objectContaining({ fileHash: "v2", text: "visible" }),
+  );
+});
+
+it("never starts the model for a replaced edition", async () => {
+  const { stream, options } = testTurn(new FakeStreamingChatModel({ sleep: 0 }));
+  options.snapshot.fileHash = "v1";
+  await stream.stream(options);
+  expect(options.onError).toHaveBeenCalledOnce();
+  expect(options.getAvailableTools).not.toHaveBeenCalled();
+});
+
+it("waits for persistence and never dispatches a second terminal event on a failed save", async () => {
+  const { stream, options } = testTurn(
+    new FakeStreamingChatModel({ sleep: 0, chunks: [new AIMessageChunk("ok")] }),
+    false,
+  );
+  options.onComplete.mockRejectedValue(new Error("save failed"));
+  await expect(stream.stream(options)).rejects.toThrow("save failed");
+  expect(options.onComplete).toHaveBeenCalledOnce();
+  expect(options.onAbort).not.toHaveBeenCalled();
+  expect(options.onError).not.toHaveBeenCalled();
+});
+
+it("stops a pending stream once and preserves partial text", async () => {
+  const { stream, options } = testTurn(
+    new FakeStreamingChatModel({
+      sleep: 0,
+      chunks: [new AIMessageChunk("start"), new AIMessageChunk("late")],
+    }),
+    false,
+  );
+  options.onToken.mockImplementation(() => stream.abort());
+  await stream.stream(options);
+  expect(options.onAbort).toHaveBeenCalledExactlyOnceWith("start", undefined);
+  expect(options.onComplete).not.toHaveBeenCalled();
+  expect(options.onError).not.toHaveBeenCalled();
+});
+
+it("bounds simultaneous reads and correlates out-of-order results by provider ID", async () => {
+  const model = new FakeStreamingChatModel({ sleep: 0 });
+  model.bindTools = () => model;
+  const generate = model._streamResponseChunks.bind(model);
+  const ids = ["one", "two", "three", "four"];
+  model._streamResponseChunks = async function* (messages, opts, manager) {
+    model.chunks = messages.some((m) => m._getType() === "tool")
+      ? [new AIMessageChunk("done")]
+      : [
+          new AIMessageChunk({
+            content: "",
+            tool_calls: ids.map((id) => ({
+              type: "tool_call" as const,
+              id,
+              name: "read_chapter",
+              args: { chapterId: id },
+            })),
+          }),
+        ];
+    yield* generate(messages, opts, manager);
+  };
+  const { stream, options } = testTurn(model);
+  let active = 0;
+  let peak = 0;
+  const close = registerEpubReader(async () => ({
+    chapters: ids.map((id, i) => ({ id, title: id, start: i, end: i })),
+    async read(id) {
+      active++;
+      peak = Math.max(active, peak);
+      await new Promise((resolve) => setTimeout(resolve, id === "one" ? 45 : 1));
+      active--;
+      return [{ text: id }];
+    },
+  }));
+  const onToolResult = vi.fn();
+  try {
+    await stream.stream({ ...options, onToolResult });
+    expect(options.onError).not.toHaveBeenCalled();
+    expect(options.onComplete).toHaveBeenCalledOnce();
+    expect(peak).toBe(3);
+    expect(onToolResult.mock.calls[0][2]).not.toBe("one");
+    for (const id of ids)
+      expect(onToolResult).toHaveBeenCalledWith(
+        "read_chapter",
+        expect.objectContaining({ title: id }),
+        id,
+      );
+  } finally {
+    close();
+  }
+});
+
+it("sends just the question and explicit attachments when the reader removes book context", async () => {
+  const model = new FakeStreamingChatModel({ sleep: 0, chunks: [new AIMessageChunk("ok")] });
+  const generate = model._streamResponseChunks.bind(model);
+  let request = "";
+  model._streamResponseChunks = async function* (messages, opts, manager) {
+    request = JSON.stringify(messages.map((m) => m.content));
+    yield* generate(messages, opts, manager);
+  };
+  const { stream, options } = testTurn(model);
+  await stream.stream({
+    ...options,
+    detached: true,
+    thread: {
+      ...options.thread,
+      memorySummary: "secret memory",
+      messages: [
+        { id: "1", threadId: "t", role: "user", content: "secret question", createdAt: 1 },
+        { id: "2", threadId: "t", role: "assistant", content: "secret answer", createdAt: 2 },
+        {
+          ...options.thread.messages[0],
+          partsOrder: [
+            { type: "quote", id: "qt", text: "manual quote" },
+            { type: "text", id: "text", text: "question" },
+          ],
+        },
+      ],
+    },
+  });
+  expect(options.onComplete).toHaveBeenCalledOnce();
+  expect(options.getAvailableTools).not.toHaveBeenCalled();
+  expect(request).toContain("manual quote");
+  expect(request).not.toMatch(/secret|visible|epubcfi|chapter 6/);
+});
+
+it("applies the configured input budget inside the live graph before a follow-up model call", async () => {
+  const model = new FakeStreamingChatModel({ sleep: 0 });
+  model.bindTools = () => model;
+  const generate = model._streamResponseChunks.bind(model);
+  const requests: string[] = [];
+  model._streamResponseChunks = async function* (messages, opts, manager) {
+    requests.push(JSON.stringify(messages.map((m) => m.content)));
+    model.chunks =
+      requests.length === 1
+        ? [
+            new AIMessageChunk({
+              content: "",
+              tool_calls: [{ type: "tool_call", id: "c", name: "getAnnotations", args: {} }],
+            }),
+          ]
+        : [new AIMessageChunk("partial")];
+    yield* generate(messages, opts, manager);
+  };
+  const { stream, options } = testTurn(model);
+  options.aiConfig.endpoints[0].contextWindow = 4096;
+  options.aiConfig.maxTokens = 1024;
+  await stream.stream({
+    ...options,
+    getAvailableTools: () => [
+      {
+        name: "getAnnotations",
+        description: "notes",
+        parameters: {},
+        execute: async () => ({ notes: ["长".repeat(5000)] }),
+      },
+    ],
+  });
+  expect(options.onError).not.toHaveBeenCalled();
+  expect(requests[1]).toContain("CONTEXT_LIMIT");
+  expect(requests[1]).not.toContain("长长");
+  expect(requests[1]).toContain("question");
+});

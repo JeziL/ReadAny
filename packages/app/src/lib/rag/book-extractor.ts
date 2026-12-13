@@ -15,6 +15,7 @@ export interface TextSegment {
 
 export interface ChapterData {
   index: number;
+  totalPages?: number;
   title: string;
   content: string;
   segments: TextSegment[];
@@ -437,6 +438,7 @@ async function extractPdfChapters(fileBytes: Uint8Array): Promise<ChapterData[]>
     if (segments.length > 0) {
       chapters.push({
         index: start - 1,
+        totalPages: numPages,
         title: `Pages ${start}-${end}`,
         content: segments.map((s) => s.text).join("\n\n"),
         segments,

@@ -378,6 +378,22 @@ function EndpointCard({
               placeholder={PROVIDER_CONFIGS[endpoint.provider || "openai"]?.placeholder || "https://api.example.com"}
               className="h-8 text-sm"
             />
+            <div className="mt-3 flex items-center justify-between gap-3">
+              <label className="text-xs" htmlFor={`tools-${endpoint.id}`}>{t("chat.nativeTools")}</label>
+              <Switch id={`tools-${endpoint.id}`} checked={endpoint.supportsTools !== false}
+                onCheckedChange={(supportsTools) => onUpdate(endpoint.id, { supportsTools })} />
+            </div>
+            <label className="mt-3 flex items-center justify-between gap-3 text-xs">
+              {t("chat.contextTokens")}
+              <Input type="number" className="h-8 w-28" min={1024} step={1024}
+                defaultValue={endpoint.contextWindow ?? 32768}
+                onBlur={(event) => {
+                  const value = event.currentTarget.valueAsNumber;
+                  const contextWindow = Number.isSafeInteger(value) && value >= 1024 ? value : 32768;
+                  event.currentTarget.value = String(contextWindow);
+                  onUpdate(endpoint.id, { contextWindow });
+                }} />
+            </label>
             {supportsExactRequestUrl && (
               <div className="mt-2 flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background/50 px-3 py-2">
                 <div className="space-y-0.5">

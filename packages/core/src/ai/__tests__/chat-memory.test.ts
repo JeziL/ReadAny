@@ -47,3 +47,14 @@ describe("chat memory compression window", () => {
     expect(compressible.map((item) => item.id)).toEqual(["msg-5", "msg-6"]);
   });
 });
+
+it("leaves partial turns and oversized messages outside the compressed boundary", () => {
+  const messages = Array.from({ length: 12 }, (_, i) => message(i + 1));
+  messages[5].content = "汉".repeat(6500);
+  expect(getCompressibleMessages(thread(messages), 3).map((m) => m.id)).toEqual([
+    "msg-1",
+    "msg-2",
+    "msg-3",
+    "msg-4",
+  ]);
+});

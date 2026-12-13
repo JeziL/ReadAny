@@ -1,5 +1,11 @@
 {
   "chat": {
+    "partialLibraryChange": "If a batch fails partway through, completed changes will be kept.",
+    "attachBook": "Attach book context",
+    "nativeTools": "Allow tool calls",
+    "contextTokens": "Context window (tokens)",
+    "excerptsOnly": "Tools off. Only supplied content is available.",
+    "citationOpenFailed": "This source is unavailable or the book has changed.",
     "confirmLibraryChange": "Allow AI to change your library?",
     "history": "History",
     "newChat": "New Chat",

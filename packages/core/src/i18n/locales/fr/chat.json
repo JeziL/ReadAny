@@ -1,5 +1,12 @@
 {
   "chat": {
+    "partialLibraryChange": "En cas d’échec, les modifications déjà effectuées seront conservées.",
+    "attachBook": "Joindre le contexte du livre",
+    "selectedText": "Texte sélectionné",
+    "nativeTools": "Autoriser les outils",
+    "contextTokens": "Fenêtre de contexte (tokens)",
+    "excerptsOnly": "Outils désactivés. Seul le contenu fourni est disponible.",
+    "citationOpenFailed": "Source indisponible ou livre modifié.",
     "confirmLibraryChange": "Autoriser l’IA à modifier votre bibliothèque ?",
     "history": "Historique",
     "newChat": "Nouvelle conversation",

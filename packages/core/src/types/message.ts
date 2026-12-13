@@ -38,6 +38,7 @@ export interface ToolCallPart extends BasePart {
 
 export interface CitationPart extends BasePart {
   type: "citation";
+  fileHash?: string;
   bookId: string;
   chapterTitle: string;
   chapterIndex: number;

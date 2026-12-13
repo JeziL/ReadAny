@@ -30,3 +30,25 @@ describe("fallbackContentService", () => {
     await pending;
   });
 });
+
+it("shares work per edition and ignores late cache fills from a replaced file", async () => {
+  let release!: (value: never[]) => void;
+  const getChapters = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    )
+    .mockResolvedValue([{ index: 0, content: "new", title: "new" }]);
+  setFallbackContentProvider({ getChapters });
+  const old = fallbackContentService.getChapters(book);
+  const other = fallbackContentService.getChapters(book);
+  const current = { ...book, fileHash: "v2" };
+  await fallbackContentService.getChapters(current);
+  release([]);
+  await Promise.all([old, other]);
+  expect((await fallbackContentService.getChapters(current))[0].content).toBe("new");
+  expect(getChapters).toHaveBeenCalledTimes(2);
+});

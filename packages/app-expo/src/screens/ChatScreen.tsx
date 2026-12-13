@@ -1,3 +1,4 @@
+import { formatLibraryProposal } from "@readany/core/ai/tools/library-plan";
 import type { RootStackParamList } from "@/navigation/RootNavigator";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
 import { useNavigation } from "@react-navigation/native";
@@ -177,7 +178,7 @@ export function ChatScreen() {
         new Promise<boolean>((resolve) => {
           Alert.alert(
             t("chat.confirmLibraryChange"),
-            t(`toolLabels.${name}`) + "\n\n" + JSON.stringify(changes, null, 2),
+            t(`toolLabels.${name}`) + "\n\n" + formatLibraryProposal(changes, t("chat.partialLibraryChange")),
             [
               { text: t("common.cancel"), style: "cancel", onPress: () => resolve(false) },
               { text: t("common.confirm"), onPress: () => resolve(true) },

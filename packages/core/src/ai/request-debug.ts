@@ -36,18 +36,14 @@ export function logAIEndpointDebug(
   const payload = {
     action: extras.action || "",
     endpointId: endpoint.id,
-    endpointName: endpoint.name,
     provider: endpoint.provider,
     useExactRequestUrl: endpoint.useExactRequestUrl,
     hasApiKey: Boolean(endpoint.apiKey),
     method: extras.method || "",
     model: extras.model || "",
-    requestBodySummary: extras.requestBodySummary,
     status: extras.status,
-    statusText: extras.statusText,
     contentType: extras.contentType,
     responseLength: extras.responseLength,
-    responseBodyPreview: extras.responseBodyPreview || "",
     modelCount: extras.modelCount,
   };
 

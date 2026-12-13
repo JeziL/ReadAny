@@ -57,10 +57,13 @@ export async function deleteChunks(bookId: string): Promise<void> {
   await database.execute("DELETE FROM chunks WHERE book_id = ?", [bookId]);
 }
 
-export async function getVectorIndexProvenance(bookId: string): Promise<VectorIndexProvenance | null> {
+export async function getVectorIndexProvenance(
+  bookId: string,
+): Promise<VectorIndexProvenance | null> {
   const database = await getLocalDB();
   const rows = await database.select<{
     book_id: string;
+    file_hash?: string | null;
     model_kind: "builtin" | "remote";
     model_id: string;
     endpoint: string | null;
@@ -72,6 +75,7 @@ export async function getVectorIndexProvenance(bookId: string): Promise<VectorIn
   return {
     bookId: row.book_id,
     kind: row.model_kind,
+    fileHash: row.file_hash || undefined,
     modelId: row.model_id,
     endpoint: row.endpoint || undefined,
     dimensions: row.dimensions,
@@ -83,8 +87,8 @@ export async function setVectorIndexProvenance(provenance: VectorIndexProvenance
   const database = await getLocalDB();
   await database.execute(
     `INSERT OR REPLACE INTO vector_index_provenance
-      (book_id, model_kind, model_id, endpoint, dimensions, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+      (book_id, model_kind, model_id, endpoint, dimensions, created_at, file_hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [
       provenance.bookId,
       provenance.kind,
@@ -92,6 +96,7 @@ export async function setVectorIndexProvenance(provenance: VectorIndexProvenance
       provenance.endpoint || null,
       provenance.dimensions,
       provenance.createdAt,
+      provenance.fileHash ?? null,
     ],
   );
 }

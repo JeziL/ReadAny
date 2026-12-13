@@ -1,3 +1,4 @@
+import { canOpenCitation } from "@readany/core/ai/reading-sources";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 /**
  * ReaderView — main reader page component.
@@ -1799,7 +1800,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
       // Store in sessionStorage in case ChatPanel is not mounted yet
       // ChatPanel will check and consume this on mount
       sessionStorage.setItem(
-        `pending-ai-quote-${bookId}`,
+        `pending-ai-quote-${bookId}-${tabId}`,
         JSON.stringify({
           selectedText: selection.text,
           bookId,
@@ -1815,6 +1816,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         new CustomEvent("ask-ai-from-reader", {
           detail: {
             selectedText: selection.text,
+            readerSessionId: tabId,
             bookId,
             chapterTitle: readerTab?.chapterTitle,
           },
@@ -1822,7 +1824,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
       );
     }
     setSelection(null);
-  }, [selection, bookId, readerTab?.chapterTitle]);
+  }, [selection, bookId, tabId, readerTab?.chapterTitle]);
 
   const handleCloseSelection = useCallback(() => setSelection(null), []);
   const handleToggleSearch = useCallback(() => setShowSearch((p) => !p), []);
@@ -2755,17 +2757,8 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
 
   const handleNavigateToCitation = useCallback(
     (citation: CitationPart) => {
-      if (!citation.cfi || citation.cfi.trim() === "") {
-        console.warn("Citation has no valid CFI, falling back to chapter index:", {
-          chapterTitle: citation.chapterTitle,
-          chapterIndex: citation.chapterIndex,
-          text: citation.text.slice(0, 50),
-        });
-        try {
-          foliateRef.current?.goToIndex(citation.chapterIndex);
-        } catch (error) {
-          console.error("Failed to navigate to chapter:", error, citation);
-        }
+      if (!canOpenCitation(book, citation)) {
+        toast.error(t("chat.citationOpenFailed", "无法打开这条引用"));
         return;
       }
 
@@ -2773,8 +2766,6 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         navigateToReaderLocation(citation.cfi);
         return;
       }
-
-      console.log("[handleNavigateToCitation] Citation clicked:", citation);
 
       try {
         navigateToCfi(citation.cfi);
@@ -2811,11 +2802,10 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
         console.error(
           "[handleNavigateToCitation] Failed to navigate to citation:",
           error,
-          citation,
         );
       }
     },
-    [navigateToCfi, navigateToReaderLocation],
+    [navigateToCfi, navigateToReaderLocation, book, t],
   );
 
   if (!readerTab) {
@@ -2927,6 +2917,8 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
               <FoliateViewer
                 ref={foliateRef}
                 bookKey={bookId}
+                readerSessionId={tabId}
+                fileHash={book?.fileHash}
                 bookDoc={bookDoc}
                 format={bookFormat}
                 viewSettings={viewSettingsWithFonts}
@@ -3190,7 +3182,7 @@ export function ReaderView({ bookId, tabId }: ReaderViewProps) {
             </button>
           </div>
           <div className="flex-1 overflow-hidden">
-            <ChatPanel book={book} onNavigateToCitation={handleNavigateToCitation} />
+            <ChatPanel readerSessionId={tabId} book={book} onNavigateToCitation={handleNavigateToCitation} />
           </div>
         </div>
       )}

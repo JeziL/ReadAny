@@ -3,7 +3,7 @@ import type { BaseMessage } from "@langchain/core/messages";
 import { createReactAgent } from "@langchain/langgraph/prebuilt";
 import i18n from "i18next";
 import { z } from "zod";
-import { estimateTokens } from "../../rag/chunker";
+import { tokenCost, fitMessages, inputBudget } from "../runtime/window";
 import type { AIConfig, Book, SemanticContext, Skill } from "../../types";
 import { createChatModel } from "../llm-provider";
 import { ReadingSources } from "../reading-sources";
@@ -12,9 +12,10 @@ import { ThinkTagStreamParser } from "../think-tag-parser";
 import type { ToolOptions } from "../tools";
 import type { ToolDefinition, ToolParameter } from "../tools/tool-types";
 
-const DEFAULT_RECURSION_LIMIT = 24;
 const DEFAULT_TOOL_TIMEOUT_MS = 45_000;
-const TOOL_EXECUTION_LIMIT = 12;
+const TOOL_EXECUTION_LIMIT = 24;
+// pre-model hook, model, tool batch, plus a final turn for reporting gaps.
+const DEFAULT_RECURSION_LIMIT = (TOOL_EXECUTION_LIMIT + 2) * 3;
 const REPEATED_TOOL_CALL_LIMIT = 2;
 const TOOL_TIMEOUT_MS_BY_NAME: Record<string, number> = {
   classifyBooks: 60_000,
@@ -113,6 +114,7 @@ export type AgentStreamEvent =
         chapterIndex: number;
         cfi: string;
         text: string;
+        fileHash?: string;
         citationIndex?: number;
       };
     }
@@ -204,11 +206,15 @@ function normalizeToolInput(
 
 // --- Tool Executor (error-safe wrapper) ---
 
+class ToolTimeout extends Error {}
+
 function withToolTimeout<T>(promise: Promise<T>, timeoutMs: number, toolName: string): Promise<T> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timeoutId = setTimeout(() => {
-      reject(new Error(`Tool "${toolName}" timed out after ${Math.round(timeoutMs / 1000)}s`));
+      reject(
+        new ToolTimeout(`Tool "${toolName}" timed out after ${Math.round(timeoutMs / 1000)}s`),
+      );
     }, timeoutMs);
   });
 
@@ -230,7 +236,14 @@ async function executeTool(
     if (tool.waitsForConfirmation) return await tool.execute(args);
     return await withToolTimeout(Promise.resolve(tool.execute(args)), timeoutMs, tool.name);
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    const timedOut = error instanceof ToolTimeout;
+    const code = timedOut ? "TIMEOUT" : "TOOL_FAILED";
+    return {
+      status: "error",
+      code,
+      retryable: timedOut && !tool.waitsForConfirmation,
+      error: timedOut ? error.message : code,
+    };
   }
 }
 
@@ -317,12 +330,32 @@ export async function* streamReadingAgent(
   const isAborted = () => signal?.aborted ?? false;
   const effectiveBookId = book?.id || bookId || null;
   const snapshot = options.snapshot?.bookId === effectiveBookId ? options.snapshot : null;
-  const sources = new ReadingSources();
+  const sources = new ReadingSources(book?.fileHash);
+  const activeEndpoint = aiConfig.endpoints.find((e) => e.id === aiConfig.activeEndpointId);
+  const excerptsOnly = activeEndpoint?.supportsTools === false;
+  const queue: Array<() => void> = [];
+  let activeReads = 0;
+  async function runTool(tool: ToolDefinition, args: Record<string, unknown>) {
+    const timeout = getToolTimeoutMs(tool, toolTimeoutMs);
+    if (tool.waitsForConfirmation) return executeTool(tool, args, timeout);
+    if (activeReads >= 3) await new Promise<void>((resolve) => queue.push(resolve));
+    else activeReads++;
+    try {
+      if (isAborted()) return { error: "CANCELLED" };
+      return await executeTool(tool, args, timeout);
+    } finally {
+      const next = queue.shift();
+      if (next) next();
+      else activeReads--;
+    }
+  }
   const toolResultCache = new Map<string, unknown>();
   const toolExecutionCounts = new Map<string, number>();
   const lastToolResults = new Map<string, unknown>();
   let totalToolExecutions = 0;
   const pending = new Map<string, string>();
+  const issued = new Set<string>();
+  const providerCalls = new Map<string, string>();
   const starting: Array<{ id: string; name: string }> = [];
   const runs = new Map<string, string>();
   let nextCall = 0;
@@ -331,11 +364,18 @@ export async function* streamReadingAgent(
     if (isAborted()) return;
 
     // Reject oversized input before creating a model or making an API request.
-    if (estimateTokens(userInput.normalize("NFKC").trim()) > MAX_USER_INPUT_TOKENS) {
+    if (tokenCost(userInput.normalize("NFKC").trim()) > MAX_USER_INPUT_TOKENS) {
       yield { type: "token", content: USER_INPUT_TOO_LONG_MESSAGE };
       return;
     }
 
+    if (book?.deletedAt || (snapshot?.fileHash && snapshot.fileHash !== book?.fileHash)) {
+      yield {
+        type: "error",
+        error: "The book changed or is unavailable. Reopen it before asking again.",
+      };
+      return;
+    }
     // Create chat model
     const model = await createChatModel(aiConfig, {
       temperature: deepThinking ? 1 : 0.7,
@@ -347,16 +387,18 @@ export async function* streamReadingAgent(
     // Check abort after async operation
     if (isAborted()) return;
 
-    const tools = getAvailableTools({
-      bookId: effectiveBookId,
-      book,
-      snapshot,
-      sources,
-      signal,
-      isVectorized,
-      enabledSkills,
-      spoilerFree,
-    });
+    const tools = excerptsOnly
+      ? []
+      : getAvailableTools({
+          bookId: effectiveBookId,
+          book,
+          snapshot,
+          sources,
+          signal,
+          isVectorized,
+          enabledSkills,
+          spoilerFree,
+        });
     const systemPrompt = buildSystemPrompt({
       book,
       bookId: effectiveBookId,
@@ -364,13 +406,14 @@ export async function* streamReadingAgent(
       snapshot,
       spoilerFree,
       memorySummary,
+      excerptsOnly: tools.length === 0,
+      snapshotSources: snapshot ? sources.addSnapshot(snapshot) : undefined,
       userLanguage: i18n.language || "en",
     });
 
     // Build input messages (history + user input, without system — handled by agent prompt)
     // For DeepSeek reasoner, we must include reasoning_content in assistant messages
     // to avoid 400 errors during multi-turn tool-calling conversations.
-    const activeEndpoint = aiConfig.endpoints.find((e) => e.id === aiConfig.activeEndpointId);
     const isDeepSeek =
       activeEndpoint?.provider === "deepseek" ||
       activeEndpoint?.baseUrl?.includes("deepseek") ||
@@ -378,7 +421,7 @@ export async function* streamReadingAgent(
       aiConfig.activeModel?.toLowerCase().includes("reasoner");
 
     const inputMessages: BaseMessage[] = [
-      ...history.map((h) => {
+      ...(spoilerFree ? [] : history).map((h) => {
         if (h.role === "user") {
           return new HumanMessage(h.content);
         }
@@ -397,11 +440,25 @@ export async function* streamReadingAgent(
     // If no tools available, stream directly without agent graph
     if (tools.length === 0) {
       const { SystemMessage } = await import("@langchain/core/messages");
-      const allMessages = [new SystemMessage(systemPrompt), ...inputMessages];
+      const budget = inputBudget(
+        activeEndpoint?.contextWindow,
+        aiConfig.maxTokens,
+        systemPrompt,
+        [],
+      );
+      const allMessages = [new SystemMessage(systemPrompt), ...fitMessages(inputMessages, budget)];
       const stream = await model.stream(allMessages, { signal });
       const thinkTagParser = new ThinkTagStreamParser();
+      function* emitAnswer(chunk: string, flush = false): Generator<AgentStreamEvent> {
+        const resolved = sources.push(chunk, flush);
+        for (const citation of resolved.citations) yield { type: "citation", citation };
+        if (resolved.text) yield { type: "token", content: resolved.text };
+      }
       const emittedGeminiThoughtSummaries = new Set<string>();
+      let truncated = false;
       for await (const chunk of stream) {
+        if (isAborted()) return;
+        truncated ||= isOutputLimitTermination(chunk);
         for (const summary of extractGeminiThoughtSummariesFromRaw(
           chunk.additional_kwargs?.__raw_response,
         )) {
@@ -414,7 +471,7 @@ export async function* streamReadingAgent(
         if (typeof content === "string" && content) {
           for (const event of thinkTagParser.push(content)) {
             if (event.type === "token") {
-              yield { type: "token", content: event.content };
+              yield* emitAnswer(event.content);
             } else {
               yield { type: "reasoning", content: event.content, stepType: "thinking" };
             }
@@ -424,7 +481,7 @@ export async function* streamReadingAgent(
             if (block.type === "text" && typeof block.text === "string" && block.text) {
               for (const event of thinkTagParser.push(block.text)) {
                 if (event.type === "token") {
-                  yield { type: "token", content: event.content };
+                  yield* emitAnswer(event.content);
                 } else {
                   yield { type: "reasoning", content: event.content, stepType: "thinking" };
                 }
@@ -447,11 +504,18 @@ export async function* streamReadingAgent(
       }
       for (const event of thinkTagParser.flush()) {
         if (event.type === "token") {
-          yield { type: "token", content: event.content };
+          yield* emitAnswer(event.content);
         } else {
           yield { type: "reasoning", content: event.content, stepType: "thinking" };
         }
       }
+      yield* emitAnswer("", true);
+      if (truncated)
+        yield {
+          type: "error",
+          error:
+            "The model reached its output limit before finishing. Increase Max Tokens or try again.",
+        };
       return;
     }
 
@@ -465,6 +529,23 @@ export async function* streamReadingAgent(
         schema,
         func: async (input) => {
           const toolInput = normalizeToolInput(tool.parameters, input as Record<string, unknown>);
+          for (const [key, param] of Object.entries(tool.parameters)) {
+            const value = toolInput[key];
+            if (
+              (!param.required && value === undefined) ||
+              (param.type === "string" && typeof value === "string") ||
+              (param.type === "number" && Number.isFinite(value)) ||
+              (param.type === "boolean" && typeof value === "boolean")
+            )
+              continue;
+            return JSON.stringify({
+              status: "error",
+              code: "INVALID_ARGUMENT",
+              error: "INVALID_ARGUMENT",
+              field: key,
+              retryable: false,
+            });
+          }
           const { reasoning: _reasoning, ...changes } = toolInput;
           const progressKey = buildToolCacheKey(tool.name, changes);
           const previousExecutions = toolExecutionCounts.get(progressKey) ?? 0;
@@ -485,7 +566,7 @@ export async function* streamReadingAgent(
           // The promise is cached before awaiting so concurrent identical reads share work.
           let task = toolResultCache.get(progressKey);
           if (!task) {
-            task = executeTool(tool, toolInput, getToolTimeoutMs(tool, toolTimeoutMs));
+            task = runTool(tool, toolInput);
             toolResultCache.set(progressKey, task);
           }
           const result = await task;
@@ -498,15 +579,24 @@ export async function* streamReadingAgent(
       });
     });
 
-    // Create LangGraph ReAct agent — handles tool-calling loop automatically
+    const budget = inputBudget(
+      activeEndpoint?.contextWindow,
+      aiConfig.maxTokens,
+      systemPrompt,
+      langChainTools.map(({ name, description, schema }) => ({
+        name,
+        description,
+        parameters: z.toJSONSchema(schema),
+      })),
+    );
+    // Only alter this invocation's input. The graph retains paired calls and results.
     const agent = createReactAgent({
       llm: model,
       tools: langChainTools,
       prompt: systemPrompt,
+      preModelHook: ({ messages }) => ({ llmInputMessages: fitMessages(messages, budget) }),
     });
 
-    // Stream events from the agent graph.
-    // Keep normal turns bounded; batch chapter tasks should use dedicated flows later.
     const eventStream = agent.streamEvents(
       { messages: inputMessages },
       {
@@ -640,7 +730,10 @@ export async function* streamReadingAgent(
         for (const tc of toolCalls) {
           const name = tc.name ?? tc.function?.name;
           if (!name) continue;
-          const callId = tc.id || `call-${++nextCall}`;
+          let callId = tc.id;
+          while (!callId || issued.has(callId)) callId = `call-${++nextCall}`;
+          issued.add(callId);
+          if (tc.id) providerCalls.set(tc.id, callId);
           const raw = tc.args ?? tc.function?.arguments;
           let args = {};
           try {
@@ -656,7 +749,7 @@ export async function* streamReadingAgent(
 
       if (event.event === "on_tool_start") {
         const name = event.name;
-        const providerId = event.data?.input?.tool_call_id;
+        const providerId = providerCalls.get(event.data?.input?.tool_call_id);
         const index = starting.findIndex((call) =>
           providerId ? call.id === providerId : call.name === name,
         );
@@ -672,12 +765,12 @@ export async function* streamReadingAgent(
       }
 
       if (event.event === "on_tool_end") {
-        const providerId = event.data?.output?.tool_call_id;
-        const callId =
-          (pending.has(providerId) && providerId) ||
-          runs.get(event.run_id) ||
-          [...pending].find(([, name]) => name === event.name)?.[0];
-        if (!callId) continue;
+        const providerId = providerCalls.get(event.data?.output?.tool_call_id);
+        const callId = providerId || runs.get(event.run_id);
+        if (!callId || pending.get(callId) !== event.name) {
+          eventResult = await raceNext(iterator);
+          continue;
+        }
         pending.delete(callId);
         runs.delete(event.run_id);
         let result: unknown = event.data?.output;
@@ -694,7 +787,7 @@ export async function* streamReadingAgent(
 
         // UI and synchronized history only need progress, never chapter bodies.
         if (result && typeof result === "object" && "status" in result && result.status === "ok") {
-          const { title, coverage, results, items, totalMatches } = result as Record<
+          const { chapterId, title, coverage, results, items, totalMatches } = result as Record<
             string,
             unknown
           >;
@@ -704,6 +797,8 @@ export async function* streamReadingAgent(
           result = {
             status: "ok",
             title,
+            chapterId,
+            fileHash: book?.fileHash,
             coverage: progress && {
               scope: progress.scope,
               complete: progress.complete,

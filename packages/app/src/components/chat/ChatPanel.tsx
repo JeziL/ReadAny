@@ -5,6 +5,7 @@ import { ConfigGuideDialog, type ConfigGuideType } from "@/components/shared/Con
 import { useStreamingChat } from "@/hooks/use-streaming-chat";
 import { useChatStore } from "@/stores/chat-store";
 import { useSettingsStore } from "@/stores/settings-store";
+import { useReadingContext } from "@readany/core/ai/reading-context-service";
 import { getPlatformService } from "@readany/core/services";
 import type { Book, CitationPart } from "@readany/core/types";
 import {
@@ -36,11 +37,12 @@ import { MessageList } from "./MessageList";
 import { ModelSelector } from "./ModelSelector";
 
 interface ChatPanelProps {
+  readerSessionId: string;
   book?: Book | null;
   onNavigateToCitation?: (citation: CitationPart) => void;
 }
 
-export function ChatPanel({ book, onNavigateToCitation }: ChatPanelProps) {
+export function ChatPanel({ readerSessionId, book, onNavigateToCitation }: ChatPanelProps) {
   const { t } = useTranslation();
   const bookId = book?.id;
 
@@ -52,8 +54,11 @@ export function ChatPanel({ book, onNavigateToCitation }: ChatPanelProps) {
   const getActiveThreadId = useChatStore((s) => s.getActiveThreadId);
   const getThreadsForContext = useChatStore((s) => s.getThreadsForContext);
 
+  const reading = useReadingContext(bookId, readerSessionId);
+  const [detached, setDetached] = useState(false);
   // Use streaming chat hook with book context
   const { isStreaming, currentMessage, currentStep, sendMessage, stopStream } = useStreamingChat({
+    readerSessionId, detached,
     book: book || null,
     bookId,
   });
@@ -107,6 +112,8 @@ export function ChatPanel({ book, onNavigateToCitation }: ChatPanelProps) {
     return () => document.removeEventListener("mousedown", handler);
   }, [showExportMenu]);
 
+  const excerptsOnly = useSettingsStore((state) =>
+    state.aiConfig.endpoints.find((ep) => ep.id === state.aiConfig.activeEndpointId)?.supportsTools === false);
   const [protectReading, setProtectReading] = useState(false);
   const handleSend = useCallback(
     (content: string, deepThinking = false, spoilerFree = false, quotes?: AttachedQuote[]) => {
@@ -130,7 +137,7 @@ export function ChatPanel({ book, onNavigateToCitation }: ChatPanelProps) {
 
   // Check for pending quote when component mounts (from reader selection when panel was closed)
   useEffect(() => {
-    const pendingKey = `pending-ai-quote-${bookId}`;
+    const pendingKey = `pending-ai-quote-${bookId}-${readerSessionId}`;
     const pending = sessionStorage.getItem(pendingKey);
     if (pending) {
       try {
@@ -151,13 +158,14 @@ export function ChatPanel({ book, onNavigateToCitation }: ChatPanelProps) {
       }
       sessionStorage.removeItem(pendingKey);
     }
-  }, [bookId]);
+  }, [bookId, readerSessionId]);
 
   // Listen for "Ask AI" from reader selection — now adds quote to input instead of sending immediately
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent).detail;
-      if (detail?.bookId === bookId && detail?.selectedText) {
+      if (detail?.bookId === bookId && detail.readerSessionId === readerSessionId && detail.selectedText) {
+        sessionStorage.removeItem(`pending-ai-quote-${bookId}-${readerSessionId}`);
         const newQuote: AttachedQuote = {
           id: crypto.randomUUID(),
           text: detail.selectedText,
@@ -172,7 +180,7 @@ export function ChatPanel({ book, onNavigateToCitation }: ChatPanelProps) {
     };
     window.addEventListener("ask-ai-from-reader", handler);
     return () => window.removeEventListener("ask-ai-from-reader", handler);
-  }, [bookId]);
+  }, [bookId, readerSessionId]);
 
   const handleNewThread = useCallback(async () => {
     if (!bookId) return;
@@ -469,6 +477,12 @@ export function ChatPanel({ book, onNavigateToCitation }: ChatPanelProps) {
 
       {/* Input */}
       <div className="shrink-0 px-2 pb-2 pt-1">
+        <button type="button" className="mb-1 max-w-full truncate rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+          aria-pressed={!detached} onClick={() => setDetached((value) => !value)}>
+          {detached ? `+ ${t("chat.attachBook")}` :
+            [book?.meta.title, reading?.currentChapter.title, reading?.selection && t("chat.selectedText")].filter(Boolean).join(" · ") + "  ×"}
+        </button>
+        {!detached && excerptsOnly && <p className="px-2 pb-1 text-xs text-muted-foreground">{t("chat.excerptsOnly")}</p>}
         <ChatInput
           spoilerFree={protectReading}
           onSpoilerFreeChange={setProtectReading}

@@ -6,9 +6,10 @@ import {
   openEpubDocument,
   resolveCurrentChapter,
 } from "../../book-content";
+import { pdfDocument } from "../../book-content/pdf";
 import { locatePassage } from "../../book-content/passage";
 import { type TextHit, searchDocument } from "../../book-content/search";
-import { getBook } from "../../db/database";
+import { getBook, getVectorIndexProvenance } from "../../db/database";
 import { search } from "../../rag/search";
 import type { Book, ReadingContext } from "../../types";
 import { fallbackContentService } from "../fallback-content-service";
@@ -27,7 +28,12 @@ interface Options {
 
 // An optional remote embedding call must not consume the entire tool timeout
 // and hide successful local full-text results.
-async function rankedPassages(bookId: string, query: string) {
+async function rankedPassages(bookId: string, query: string, fileHash?: string) {
+  // Legacy indexes without a version cannot establish facts for a versioned copy.
+  if (fileHash) {
+    const index = await getVectorIndexProvenance(bookId).catch(() => null);
+    if (index?.fileHash !== fileHash) return [];
+  }
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -45,19 +51,18 @@ async function openDocument(options: Options): Promise<BookDocument> {
   const book = options.book ?? (await getBook(options.bookId));
   if (!book || book.deletedAt || book.id !== options.bookId)
     throw new ContentError("BOOK_UNAVAILABLE");
-  if (book.format === "epub") return openEpubDocument(book);
+  if (book.format === "epub") return openEpubDocument(book, options.signal);
   if (options.spoilerFree) throw new ContentError("PREFIX_SEARCH_UNAVAILABLE");
   // Compatibility adapter for formats without a lazy spine reader yet.
   const chapters = await fallbackContentService.getChapters(book);
+  if (book.format === "pdf") return pdfDocument(chapters, book.meta.totalPages);
+  if (!chapters.length) throw new ContentError("NO_TEXT_LAYER");
   return {
     chapters: chapters.map((c, i) => ({
       id: `ch_${i + 1}`,
       title: c.title,
       start: c.index,
-      end:
-        book.format === "pdf"
-          ? (chapters[i + 1]?.index ?? c.index + (c.segments?.length || 1)) - 1
-          : c.index,
+      end: c.index,
     })),
     async read(id) {
       const chapter = chapters.find((_c, i) => id === `ch_${i + 1}`);
@@ -135,10 +140,14 @@ export function createReadingTools(options: Options): ToolDefinition[] {
     let reading = reads.get(key);
     if (!reading) {
       reading = doc.read(key).catch((error) => {
-        reads.delete(key);
+        if (reads.get(key) === reading) reads.delete(key);
         throw error;
       });
       reads.set(key, reading);
+      if (reads.size > 3) {
+        const oldest = reads.keys().next();
+        if (!oldest.done) reads.delete(oldest.value);
+      }
     }
     const raw = await reading;
     checkSignal();
@@ -223,6 +232,12 @@ export function createReadingTools(options: Options): ToolDefinition[] {
         if (args.chapterId === "current" && (!snapshot || snapshot.currentChapter.index < 0))
           throw new ContentError("NO_CURRENT_LOCATION");
         const doc = await openForReading();
+        if (
+          args.chapterId === "current" &&
+          options.book?.format === "pdf" &&
+          !doc.chapters.some((c) => c.start === snapshot?.currentChapter.index)
+        )
+          throw new ContentError("NO_TEXT_LAYER");
         const chapter =
           args.chapterId === "current"
             ? resolveCurrentChapter(doc.chapters, snapshot?.currentChapter)
@@ -341,7 +356,7 @@ export function createReadingTools(options: Options): ToolDefinition[] {
         const counts = offset ? searchCounts.get(key) : undefined;
         const ranked =
           !spoilerFree && options.isVectorized && !exact && !offset
-            ? rankedPassages(bookId, query)
+            ? rankedPassages(bookId, query, options.book?.fileHash)
             : Promise.resolve([]);
         const scan = async () => {
           const doc = await open();
@@ -355,17 +370,19 @@ export function createReadingTools(options: Options): ToolDefinition[] {
         };
         const [raw, hits] = await Promise.all([scan().catch((error) => ({ error })), ranked]);
         checkSignal();
-        const related = hits.map(({ chunk }) => ({
-          title: chunk.chapterTitle,
-          text: chunk.content.slice(0, 900),
-          sourceId: sources.add(
-            bookId,
-            chunk.chapterTitle,
-            chunk.chapterIndex,
-            chunk.content,
-            chunk.startCfi,
-          ),
-        }));
+        const related = hits
+          .filter(({ chunk }) => !chunk.bookId || chunk.bookId === bookId)
+          .map(({ chunk }) => ({
+            title: chunk.chapterTitle,
+            text: chunk.content.slice(0, 900),
+            sourceId: sources.add(
+              bookId,
+              chunk.chapterTitle,
+              chunk.chapterIndex,
+              chunk.content,
+              chunk.startCfi,
+            ),
+          }));
         if ("error" in raw) {
           if (!related.length) throw raw.error;
           return {
@@ -404,6 +421,13 @@ export function createReadingTools(options: Options): ToolDefinition[] {
     async execute(args) {
       try {
         checkSignal();
+        if (
+          options.book &&
+          (options.book.id !== bookId ||
+            options.book.deletedAt ||
+            (snapshot?.fileHash && snapshot.fileHash !== options.book.fileHash))
+        )
+          throw new ContentError("BOOK_UNAVAILABLE");
         const result = await tool.execute(args);
         checkSignal();
         return result;

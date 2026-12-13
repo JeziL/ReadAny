@@ -58,7 +58,7 @@ export function useVectorizationQueue({ extractorRef, nav }: UseVectorizationQue
 
         await triggerVectorizeBook(book.id, book.filePath, chapters, (progress) => {
           setVectorProgress({ ...progress });
-        });
+        }, book.fileHash);
 
         setVectorProgress({
           bookId: book.id,

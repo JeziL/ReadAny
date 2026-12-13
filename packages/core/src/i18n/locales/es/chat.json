@@ -1,5 +1,12 @@
 {
   "chat": {
+    "partialLibraryChange": "Si el lote falla, se conservarán los cambios ya realizados.",
+    "attachBook": "Adjuntar contexto del libro",
+    "selectedText": "Texto seleccionado",
+    "nativeTools": "Permitir herramientas",
+    "contextTokens": "Ventana de contexto (tokens)",
+    "excerptsOnly": "Herramientas desactivadas. Solo se usará el contenido proporcionado.",
+    "citationOpenFailed": "La fuente no está disponible o el libro ha cambiado.",
     "confirmLibraryChange": "¿Permitir que la IA modifique tu biblioteca?",
     "history": "Historial",
     "newChat": "Nuevo chat",

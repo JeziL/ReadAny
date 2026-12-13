@@ -342,6 +342,19 @@ export function EndpointEditor({
           placeholder={PROVIDER_CONFIGS[ep.provider || "openai"]?.placeholder || "https://api.example.com"}
           autoCapitalize="none"
         />
+        <View style={styles.exactUrlCard}>
+          <Text style={styles.fieldLabel}>{t("chat.nativeTools")}</Text>
+          <Switch value={ep.supportsTools !== false}
+            onValueChange={(supportsTools) => void onUpdate(ep.id, { supportsTools })}
+            trackColor={{ false: colors.muted, true: colors.primary }} />
+        </View>
+        <Text style={styles.fieldLabel}>{t("chat.contextTokens")}</Text>
+        <TextInput style={styles.input} defaultValue={String(ep.contextWindow ?? 32768)}
+          keyboardType="number-pad" key={ep.contextWindow ?? 32768}
+          onEndEditing={({ nativeEvent }) => {
+            const value = Number(nativeEvent.text);
+            void onUpdate(ep.id, { contextWindow: Number.isSafeInteger(value) && value >= 1024 ? value : 32768 });
+          }} />
         {supportsExactRequestUrl && (
           <View style={styles.exactUrlCard}>
             <View style={styles.exactUrlInfo}>

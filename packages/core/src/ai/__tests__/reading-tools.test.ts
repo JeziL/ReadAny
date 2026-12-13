@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type BookDocument, registerEpubReader } from "../../book-content";
+import { getVectorIndexProvenance } from "../../db/database";
 import { search } from "../../rag/search";
 import type { Book, ReadingContext } from "../../types";
 import { ReadingSources } from "../reading-sources";
 import { getAvailableTools } from "../tools";
 
+vi.mock("../../db/database", () => ({ getVectorIndexProvenance: vi.fn() }));
 vi.mock("../../rag/search", () => ({ search: vi.fn() }));
 
 const book = { id: "a", format: "epub" } as Book;
@@ -386,3 +388,26 @@ describe("spoiler-free tool scope", () => {
     expect(read).not.toHaveBeenCalled();
   });
 });
+
+it.each([undefined, "stale", "current"])(
+  "checks the edition before consulting an index (%s)",
+  async (fileHash) => {
+    vi.mocked(search).mockReset().mockResolvedValue([]);
+    vi.mocked(getVectorIndexProvenance).mockResolvedValue({ fileHash } as never);
+    unregister = registerEpubReader(async () => ({
+      chapters: [{ id: "one", title: "one", start: 0, end: 0 }],
+      read: async () => [{ text: "original needle" }],
+    }));
+    const tool = getAvailableTools({
+      book: { ...book, fileHash: "current" },
+      isVectorized: true,
+      enabledSkills: [],
+    }).find((t) => t.name === "search_book");
+    const result = await tool?.execute({ query: "needle" });
+    expect(result).toMatchObject({
+      results: [{ text: "original needle" }],
+      coverage: { complete: true },
+    });
+    expect(search).toHaveBeenCalledTimes(fileHash === "current" ? 1 : 0);
+  },
+);

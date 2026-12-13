@@ -21,15 +21,19 @@ const SNAPSHOT_FILE = "reader-context.json";
 
 class ReadingContextService {
   private readonly contexts = new Map<string, ReadingContext>();
-  private activeBook?: string;
+  private activeKey?: string;
+
+  private key(bookId: string, sessionId?: string) {
+    return JSON.stringify([bookId, sessionId]);
+  }
 
   private get context() {
-    return this.activeBook ? (this.contexts.get(this.activeBook) ?? null) : null;
+    return this.activeKey ? (this.contexts.get(this.activeKey) ?? null) : null;
   }
 
   private set context(value: ReadingContext | null) {
-    if (value) this.contexts.set(value.bookId, value);
-    this.activeBook = value?.bookId;
+    this.activeKey = value ? this.key(value.bookId, value.readerSessionId) : undefined;
+    if (value && this.activeKey) this.contexts.set(this.activeKey, value);
   }
   private listeners: Set<ReadingContextListener> = new Set();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -80,22 +84,32 @@ class ReadingContextService {
         }
         return;
       }
-      await platform.writeTextFile(filePath, JSON.stringify(snapshot));
+      const { readerSessionId, revision, fileHash, ...projection } = snapshot;
+      await platform.writeTextFile(filePath, JSON.stringify(projection));
     } catch (error) {
       console.warn("[ReadingContext] Failed to persist context snapshot:", error);
     }
   }
 
-  getContext(bookId?: string): ReadingContext | null {
-    return bookId ? (this.contexts.get(bookId) ?? null) : this.context;
+  getContext(bookId?: string, sessionId?: string): ReadingContext | null {
+    if (!bookId) return this.context;
+    if (sessionId !== undefined) return this.contexts.get(this.key(bookId, sessionId)) ?? null;
+    const matches = [...this.contexts.values()].filter((item) => item.bookId === bookId);
+    return matches.length === 1 ? matches[0] : null;
   }
 
   async updateContext(partial: Partial<ReadingContext>): Promise<void> {
     const { bookId } = partial;
     if (!bookId) return this.clearContext();
-    const previous = this.contexts.get(bookId);
+    const key = this.key(bookId, partial.readerSessionId);
+    const existing = this.contexts.get(key);
+    if (partial.revision !== undefined && existing && partial.revision <= (existing.revision ?? 0))
+      return;
+    const previous =
+      "fileHash" in partial && partial.fileHash !== existing?.fileHash ? undefined : existing;
     const moved =
-      partial.currentPosition && previous?.currentPosition.cfi !== partial.currentPosition.cfi;
+      (partial.currentPosition && previous?.currentPosition.cfi !== partial.currentPosition.cfi) ||
+      (partial.currentChapter && previous?.currentChapter.index !== partial.currentChapter.index);
     const context: ReadingContext = {
       bookTitle: "",
       currentChapter: { index: -1, title: "", href: "" },
@@ -108,6 +122,7 @@ class ReadingContextService {
         ? { selection: undefined, surroundingText: "", operationType: "reading" as const }
         : {}),
       ...partial,
+      revision: partial.revision ?? (existing?.revision ?? 0) + 1,
       bookId,
       timestamp: Date.now(),
     };
@@ -118,31 +133,37 @@ class ReadingContextService {
     this.scheduleSnapshotWrite();
     if (!previous) {
       const highlights = await getHighlights(bookId).catch(() => []);
-      const latest = this.contexts.get(bookId);
+      const latest = this.contexts.get(key);
       if (!latest || latest.recentHighlights !== context.recentHighlights) return;
       const recentHighlights = highlights
         .slice(0, 5)
         .map(({ text, cfi, note }) => ({ text, cfi, note }));
-      this.contexts.set(bookId, { ...latest, recentHighlights });
-      if (this.activeBook === bookId) {
+      this.contexts.set(key, { ...latest, recentHighlights });
+      if (this.activeKey === key) {
         this.debouncedNotify();
         this.scheduleSnapshotWrite();
       }
     }
   }
 
-  updateSelection(selection: ReadingContext["selection"], bookId?: string): void {
-    const context = this.getContext(bookId);
+  updateSelection(
+    selection: ReadingContext["selection"],
+    bookId?: string,
+    sessionId?: string,
+  ): void {
+    const context = this.getContext(bookId, sessionId);
     if (!context) return;
     void this.updateContext({
       bookId: context.bookId,
+      readerSessionId: context.readerSessionId,
       selection,
       operationType: selection ? "selecting" : "reading",
     });
   }
 
-  clearSelection(bookId?: string): void {
-    if (this.getContext(bookId)?.selection) this.updateSelection(undefined, bookId);
+  clearSelection(bookId?: string, sessionId?: string): void {
+    if (this.getContext(bookId, sessionId)?.selection)
+      this.updateSelection(undefined, bookId, sessionId);
   }
 
   updatePosition(position: Partial<ReadingContext["currentPosition"]>): void {
@@ -190,12 +211,21 @@ class ReadingContextService {
     this.scheduleSnapshotWrite();
   }
 
-  clearContext(bookId?: string): void {
+  clearContext(bookId?: string, sessionId?: string): void {
     if (bookId) {
-      this.contexts.delete(bookId);
-      if (bookId !== this.activeBook) return;
+      for (const [key, value] of this.contexts) {
+        if (
+          value.bookId === bookId &&
+          (sessionId === undefined || value.readerSessionId === sessionId)
+        )
+          this.contexts.delete(key);
+      }
+      if (this.context) {
+        this.notify();
+        return;
+      }
     } else this.contexts.clear();
-    this.context = null;
+    this.context = [...this.contexts.values()].sort((a, b) => b.timestamp - a.timestamp)[0] ?? null;
     this.notify();
     this.scheduleSnapshotWrite();
   }
@@ -203,18 +233,32 @@ class ReadingContextService {
 
 export const readingContextService = new ReadingContextService();
 
-export function useReadingContext(): ReadingContext | null {
+export function useReadingContext(bookId?: string, sessionId?: string): ReadingContext | null {
   const [context, setContext] = useState<ReadingContext | null>(() =>
-    readingContextService.getContext(),
+    readingContextService.getContext(bookId, sessionId),
   );
 
-  useEffect(() => readingContextService.subscribe(setContext), []);
+  useEffect(
+    () =>
+      readingContextService.subscribe(() =>
+        setContext(readingContextService.getContext(bookId, sessionId)),
+      ),
+    [bookId, sessionId],
+  );
+  if (
+    (bookId && context?.bookId !== bookId) ||
+    (sessionId && context?.readerSessionId !== sessionId)
+  )
+    return null;
 
   return context;
 }
 
-export function getReadingContextSnapshot(bookId?: string): ReadingContext | null {
-  const context = readingContextService.getContext(bookId);
+export function getReadingContextSnapshot(
+  bookId?: string,
+  sessionId?: string,
+): ReadingContext | null {
+  const context = readingContextService.getContext(bookId, sessionId);
   if (!context) return null;
   return {
     ...context,

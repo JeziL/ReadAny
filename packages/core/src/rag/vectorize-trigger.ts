@@ -1,6 +1,7 @@
 import { BUILTIN_EMBEDDING_MODELS } from "../ai/builtin-embedding-models";
 import { generateLocalEmbeddings, loadEmbeddingPipeline } from "../ai/local-embedding-service";
 import {
+  getBook,
   deleteChunks,
   deleteVectorIndexProvenance,
   insertChunks,
@@ -29,6 +30,7 @@ export type VectorizeStatusCallback = (progress: VectorizeProgress) => void;
 
 /** Configuration describing the vector model to use */
 export interface VectorizeTriggerConfig {
+  fileHash?: string;
   vectorModelEnabled: boolean;
   vectorModelMode: "builtin" | "remote";
   selectedBuiltinModelId: string | null;
@@ -168,6 +170,17 @@ export async function triggerVectorizeBook(
     onProgress?.(progress);
     await yieldToUI();
 
+    if (config.fileHash && (await getBook(bookId))?.fileHash !== config.fileHash)
+      throw new Error("Book changed during indexing");
+    const dimensions = allChunks[0]?.embedding?.length;
+    if (
+      !dimensions ||
+      allChunks.some(
+        ({ embedding }) => embedding?.length !== dimensions || !embedding.every(Number.isFinite),
+      )
+    )
+      throw new Error("Incomplete or incompatible embeddings");
+    const provenance = getEmbeddingProvenance(config, dimensions);
     await deleteChunks(bookId);
     await deleteVectorIndexProvenance(bookId);
     // Insert in batches of 50 to avoid huge single transaction
@@ -231,8 +244,12 @@ export async function triggerVectorizeBook(
       }
     }
 
-    const provenance = getEmbeddingProvenance(config, allChunks[0]?.embedding?.length ?? 0);
-    await setVectorIndexProvenance({ bookId, ...provenance, createdAt: Date.now() });
+    await setVectorIndexProvenance({
+      bookId,
+      ...provenance,
+      fileHash: config.fileHash,
+      createdAt: Date.now(),
+    });
 
     // Invalidate search cache so next query picks up new embeddings
     invalidateChunkCache(bookId);
@@ -269,12 +286,15 @@ function getEmbeddingProvenance(
   actualDimensions: number,
 ): EmbeddingProvenance {
   if (config.vectorModelMode === "builtin") {
-    const model = BUILTIN_EMBEDDING_MODELS.find((candidate) => candidate.id === config.selectedBuiltinModelId);
+    const model = BUILTIN_EMBEDDING_MODELS.find(
+      (candidate) => candidate.id === config.selectedBuiltinModelId,
+    );
     if (!model) throw new Error("Cannot save provenance for an unknown built-in embedding model.");
     return { kind: "builtin", modelId: model.id, dimensions: actualDimensions || model.dimension };
   }
 
-  if (!config.remoteModel) throw new Error("Cannot save provenance without a selected remote embedding model.");
+  if (!config.remoteModel)
+    throw new Error("Cannot save provenance without a selected remote embedding model.");
   return {
     kind: "remote",
     modelId: config.remoteModel.modelId,

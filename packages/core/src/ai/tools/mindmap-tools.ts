@@ -35,6 +35,14 @@ export function createMindmapTool(): ToolDefinition {
         markdown = convertMermaidMindmapToMarkdown(markdown, title);
       }
 
+      if (
+        !/^#\s+\S/m.test(markdown) ||
+        markdown.length > 50000 ||
+        /<\/?[a-z][^>]*>|\]\(\s*(?:javascript|data):/i.test(markdown)
+      ) {
+        return { status: "error", error: "INVALID_MINDMAP", code: "INVALID_MINDMAP" };
+      }
+
       // Count nodes and depth for stats
       const lines = markdown.split("\n").filter((l) => l.trim());
       const nodeCount = lines.length;

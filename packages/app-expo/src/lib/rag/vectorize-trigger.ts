@@ -14,11 +14,13 @@ export async function triggerVectorizeBook(
   _filePath: string,
   chapters: ChapterData[],
   onProgress?: VectorizeStatusCallback,
+  fileHash?: string,
 ): Promise<void> {
   const vmState = useVectorModelStore.getState();
 
   // 1. Build configuration for the core pipeline
   const config: VectorizeTriggerConfig = {
+    fileHash,
     vectorModelEnabled: vmState.vectorModelEnabled,
     vectorModelMode: vmState.vectorModelMode,
     selectedBuiltinModelId: vmState.selectedBuiltinModelId,

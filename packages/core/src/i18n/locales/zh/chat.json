@@ -1,5 +1,11 @@
 {
   "chat": {
+    "partialLibraryChange": "批量修改可能只完成一部分，已完成的修改会保留。",
+    "attachBook": "附加本书上下文",
+    "nativeTools": "允许模型调用工具",
+    "contextTokens": "上下文窗口（Token）",
+    "excerptsOnly": "工具已关闭，仅使用已提供的内容",
+    "citationOpenFailed": "来源不可用或书籍已换版，请重新定位。",
     "confirmLibraryChange": "允许 AI 修改书库吗？",
     "history": "历史记录",
     "newChat": "新对话",

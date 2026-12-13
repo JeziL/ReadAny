@@ -3,20 +3,16 @@
  * tagBooks, manageBookTags, updateBookMetadata, manageBookGroups
  */
 import {
-  deleteGroup,
   getAllHighlights,
   getAllNotes,
   getBook,
   getBooks,
   getChunks,
-  getGroups,
   getReadingSessionsByDateRange,
-  insertGroup,
-  updateBook,
-  updateGroup,
 } from "../../db/database";
-import { emitLibraryChanged } from "../../events/library-events";
-import { debouncedSave, loadFromFS } from "../../stores/persist";
+import { z } from "zod";
+import type { LibraryPlan } from "./library-plan";
+
 import type { Book, BookMeta, BookReview } from "../../types";
 import { splitEditableList } from "../../utils/book-metadata";
 import { generateId } from "../../utils/generate-id";
@@ -589,8 +585,10 @@ export function createClassifyBooksTool(): ToolDefinition {
   };
 }
 
+const tagList = z.array(z.string().trim().min(1));
+
 /** Batch-apply tags to books */
-export function createTagBooksTool(): ToolDefinition {
+export function createTagBooksTool(plan: LibraryPlan): ToolDefinition {
   return {
     name: "tagBooks",
     description:
@@ -608,9 +606,17 @@ export function createTagBooksTool(): ToolDefinition {
       },
     },
     execute: async (args) => {
-      const assignments: { bookId: string; tags: string[] }[] = JSON.parse(
-        args.assignments as string,
-      );
+      const assignments = z
+        .array(
+          z.object({
+            bookId: z.string().min(1),
+            tags: tagList,
+          }),
+        )
+        .min(1)
+        .parse(JSON.parse(String(args.assignments)));
+      if (new Set(assignments.map((item) => item.bookId)).size !== assignments.length)
+        return { error: "DUPLICATE_BOOK" };
       const results: {
         bookId: string;
         title?: string;
@@ -619,13 +625,13 @@ export function createTagBooksTool(): ToolDefinition {
         error?: string;
       }[] = [];
       for (const { bookId, tags } of assignments) {
-        const book = await getBook(bookId);
+        const book = await plan.book(bookId);
         if (!book) {
           results.push({ bookId, success: false, error: "Book not found" });
           continue;
         }
         const merged = [...new Set([...book.tags, ...tags])];
-        await updateBook(bookId, { tags: merged });
+        plan.changeBook(book, { tags: merged });
         results.push({
           bookId,
           title: book.meta.title,
@@ -637,14 +643,13 @@ export function createTagBooksTool(): ToolDefinition {
         results,
         taggedCount: results.filter((r) => r.success).length,
       };
-      emitLibraryChanged();
       return result;
     },
   };
 }
 
 /** Update book metadata and placement fields */
-export function createUpdateBookMetadataTool(): ToolDefinition {
+export function createUpdateBookMetadataTool(plan: LibraryPlan): ToolDefinition {
   return {
     name: "updateBookMetadata",
     description:
@@ -670,7 +675,7 @@ export function createUpdateBookMetadataTool(): ToolDefinition {
       const bookId = String(args.bookId || "").trim();
       if (!bookId) return { success: false, error: "bookId is required" };
 
-      const book = await getBook(bookId);
+      const book = await plan.book(bookId);
       if (!book) return { success: false, error: "Book not found" };
 
       let rawUpdates: Record<string, unknown>;
@@ -696,14 +701,13 @@ export function createUpdateBookMetadataTool(): ToolDefinition {
       }
 
       if (Object.prototype.hasOwnProperty.call(built.updates, "groupId") && built.updates.groupId) {
-        const groups = await getGroups();
+        const groups = await plan.groups();
         if (!groups.some((group) => group.id === built.updates.groupId)) {
           return { success: false, error: "Group not found" };
         }
       }
 
-      await updateBook(bookId, built.updates);
-      emitLibraryChanged();
+      plan.changeBook(book, built.updates);
       return {
         success: true,
         bookId,
@@ -716,7 +720,7 @@ export function createUpdateBookMetadataTool(): ToolDefinition {
 }
 
 /** Manage book groups and move books between groups */
-export function createManageBookGroupsTool(): ToolDefinition {
+export function createManageBookGroupsTool(plan: LibraryPlan): ToolDefinition {
   return {
     name: "manageBookGroups",
     description:
@@ -749,8 +753,8 @@ export function createManageBookGroupsTool(): ToolDefinition {
       const action = String(args.action || "").trim();
 
       if (action === "list") {
-        const groups = await getGroups();
-        const books = await getBooks();
+        const groups = await plan.groups();
+        const books = await plan.books();
         return {
           success: true,
           groups: groups.map((group) => ({
@@ -765,12 +769,11 @@ export function createManageBookGroupsTool(): ToolDefinition {
       if (action === "create") {
         const name = String(args.name || "").trim();
         if (!name) return { success: false, error: "name is required for create" };
-        const existing = (await getGroups()).find((group) => group.name === name);
+        const existing = (await plan.groups()).find((group) => group.name === name);
         if (existing)
           return { success: true, action, group: existing, message: "Group already exists" };
-        const group = await insertGroup({ name });
-        emitLibraryChanged();
-        return { success: true, action, group };
+        plan.createGroup(name);
+        return { success: true, action };
       }
 
       if (action === "rename") {
@@ -778,20 +781,18 @@ export function createManageBookGroupsTool(): ToolDefinition {
         const name = String(args.name || "").trim();
         if (!groupId || !name)
           return { success: false, error: "groupId and name are required for rename" };
-        const group = (await getGroups()).find((item) => item.id === groupId);
+        const group = (await plan.groups()).find((item) => item.id === groupId);
         if (!group) return { success: false, error: "Group not found" };
-        await updateGroup(groupId, { name });
-        emitLibraryChanged();
+        plan.renameGroup(group, name);
         return { success: true, action, groupId, name };
       }
 
       if (action === "delete") {
         const groupId = String(args.groupId || "").trim();
         if (!groupId) return { success: false, error: "groupId is required for delete" };
-        const group = (await getGroups()).find((item) => item.id === groupId);
+        const group = (await plan.groups()).find((item) => item.id === groupId);
         if (!group) return { success: false, error: "Group not found" };
-        await deleteGroup(groupId);
-        emitLibraryChanged();
+        await plan.removeGroup(group);
         return { success: true, action, groupId, name: group.name };
       }
 
@@ -805,21 +806,20 @@ export function createManageBookGroupsTool(): ToolDefinition {
         }
         if (bookIds.length === 0)
           return { success: false, error: "bookIds is required for moveBooks" };
-        if (groupId && !(await getGroups()).some((group) => group.id === groupId)) {
+        if (groupId && !(await plan.groups()).some((group) => group.id === groupId)) {
           return { success: false, error: "Group not found" };
         }
 
         const results = [];
         for (const bookId of bookIds) {
-          const book = await getBook(bookId);
+          const book = await plan.book(bookId);
           if (!book) {
             results.push({ bookId, success: false, error: "Book not found" });
             continue;
           }
-          await updateBook(bookId, { groupId });
+          plan.changeBook(book, { groupId });
           results.push({ bookId, title: book.meta.title, success: true });
         }
-        emitLibraryChanged();
         return {
           success: true,
           action,
@@ -835,7 +835,7 @@ export function createManageBookGroupsTool(): ToolDefinition {
 }
 
 /** Manage book tags: create, rename, delete, remove from book, set book tags */
-export function createManageBookTagsTool(): ToolDefinition {
+export function createManageBookTagsTool(plan: LibraryPlan): ToolDefinition {
   return {
     name: "manageBookTags",
     description:
@@ -875,7 +875,7 @@ export function createManageBookTagsTool(): ToolDefinition {
       if (action === "create") {
         let tagsToCreate: string[] = [];
         if (args.tags) {
-          tagsToCreate = JSON.parse(args.tags as string);
+          tagsToCreate = tagList.parse(JSON.parse(String(args.tags)));
         } else if (args.tag) {
           tagsToCreate = [args.tag as string];
         }
@@ -883,7 +883,7 @@ export function createManageBookTagsTool(): ToolDefinition {
           return { success: false, error: "tag or tags is required for create" };
         }
         // Load existing tags
-        const existingTags = (await loadFromFS<string[]>("library-tags")) || [];
+        const existingTags = await plan.tags();
         const existingSet = new Set(existingTags);
         const newTags: string[] = [];
         for (const tag of tagsToCreate) {
@@ -901,8 +901,7 @@ export function createManageBookTagsTool(): ToolDefinition {
           };
         }
         const allTags = [...existingSet].sort();
-        debouncedSave("library-tags", allTags);
-        emitLibraryChanged();
+        plan.saveTags(existingTags, allTags);
         return { success: true, action: "create", createdTags: newTags, totalTags: allTags.length };
       }
 
@@ -912,17 +911,16 @@ export function createManageBookTagsTool(): ToolDefinition {
         if (!oldTag || !newTag) {
           return { success: false, error: "Both tag and newTag are required for rename" };
         }
-        const books = await getBooks();
+        const books = await plan.books();
         let affectedCount = 0;
         for (const book of books) {
           if (book.tags?.includes(oldTag)) {
             const updated = book.tags.map((t) => (t === oldTag ? newTag : t));
             const deduped = [...new Set(updated)];
-            await updateBook(book.id, { tags: deduped });
+            plan.changeBook(book, { tags: deduped });
             affectedCount++;
           }
         }
-        emitLibraryChanged();
         return { success: true, action: "rename", oldTag, newTag, affectedBooks: affectedCount };
       }
 
@@ -930,24 +928,24 @@ export function createManageBookTagsTool(): ToolDefinition {
         // Support both single tag (via 'tag' param) and multiple tags (via 'tags' param)
         let tagsToDelete: string[] = [];
         if (args.tags) {
-          tagsToDelete = JSON.parse(args.tags as string);
+          tagsToDelete = tagList.parse(JSON.parse(String(args.tags)));
         } else if (args.tag) {
           tagsToDelete = [args.tag as string];
         }
         if (tagsToDelete.length === 0) {
           return { success: false, error: "tag or tags is required for delete" };
         }
-        const books = await getBooks();
+        const books = await plan.books();
         let affectedCount = 0;
         for (const book of books) {
           const hasAnyTag = tagsToDelete.some((tag) => book.tags?.includes(tag));
           if (hasAnyTag) {
             const updated = book.tags?.filter((t) => !tagsToDelete.includes(t)) || [];
-            await updateBook(book.id, { tags: updated });
+            plan.changeBook(book, { tags: updated });
             affectedCount++;
           }
         }
-        emitLibraryChanged(tagsToDelete);
+        plan.deleteTags(tagsToDelete);
         return {
           success: true,
           action: "delete",
@@ -958,17 +956,16 @@ export function createManageBookTagsTool(): ToolDefinition {
 
       if (action === "removeFromBook") {
         const bookId = args.bookId as string;
-        const tagsToRemove: string[] = JSON.parse(args.tags as string);
+        const tagsToRemove: string[] = tagList.parse(JSON.parse(String(args.tags)));
         if (!bookId || !tagsToRemove) {
           return { success: false, error: "bookId and tags are required for removeFromBook" };
         }
-        const book = await getBook(bookId);
+        const book = await plan.book(bookId);
         if (!book) {
           return { success: false, error: "Book not found" };
         }
         const updated = book.tags?.filter((t) => !tagsToRemove.includes(t)) || [];
-        await updateBook(bookId, { tags: updated });
-        emitLibraryChanged();
+        plan.changeBook(book, { tags: updated });
         return {
           success: true,
           action: "removeFromBook",
@@ -981,17 +978,16 @@ export function createManageBookTagsTool(): ToolDefinition {
 
       if (action === "setBookTags") {
         const bookId = args.bookId as string;
-        const newTags: string[] = JSON.parse(args.tags as string);
+        const newTags: string[] = tagList.parse(JSON.parse(String(args.tags)));
         if (!bookId || !newTags) {
           return { success: false, error: "bookId and tags are required for setBookTags" };
         }
-        const book = await getBook(bookId);
+        const book = await plan.book(bookId);
         if (!book) {
           return { success: false, error: "Book not found" };
         }
         const deduped = [...new Set(newTags)];
-        await updateBook(bookId, { tags: deduped });
-        emitLibraryChanged();
+        plan.changeBook(book, { tags: deduped });
         return {
           success: true,
           action: "setBookTags",

@@ -10,6 +10,7 @@ import { processMessages } from "./message-pipeline";
 import { getToolResultError } from "./tool-result";
 
 export interface StreamingOptions {
+  detached?: boolean;
   thread: Thread;
   book: Book | null;
   bookId?: string | null;
@@ -54,6 +55,7 @@ export interface StreamingOptions {
     chapterIndex: number;
     cfi: string;
     text: string;
+    fileHash?: string;
     citationIndex?: number;
   }) => void;
 }
@@ -61,15 +63,28 @@ export interface StreamingOptions {
 export class StreamingChat {
   private abortController = new AbortController();
 
+  get signal() {
+    return this.abortController.signal;
+  }
+
   async stream(options: StreamingOptions): Promise<void> {
-    const signal = this.abortController.signal;
+    const signal = this.signal;
+    let terminal = false;
+    const finish = async (callback: () => unknown) => {
+      if (terminal) return;
+      terminal = true;
+      await callback();
+    };
+    let fullText = "";
     if (signal.aborted) {
-      options.onAbort?.("");
+      await finish(() => options.onAbort?.(""));
       return;
     }
 
     const { messages } = processMessages(options.thread, {
-      slidingWindowSize: options.spoilerFree ? 1 : options.aiConfig.slidingWindowSize,
+      fileHash: options.book?.fileHash,
+      slidingWindowSize:
+        options.detached || options.spoilerFree ? 1 : options.aiConfig.slidingWindowSize,
     });
 
     const userInput = messages[messages.length - 1]?.content || "";
@@ -80,7 +95,6 @@ export class StreamingChat {
     }));
 
     try {
-      let fullText = "";
       const toolCalls: Array<{
         callId: string;
         name: string;
@@ -92,16 +106,18 @@ export class StreamingChat {
       const stream = streamReadingAgent(
         {
           aiConfig: options.aiConfig,
-          book: options.book,
-          bookId: options.book?.id || options.bookId || options.thread.bookId || null,
-          snapshot: options.snapshot,
-          semanticContext: options.semanticContext,
+          book: options.detached ? null : options.book,
+          bookId: options.detached
+            ? null
+            : options.book?.id || options.bookId || options.thread.bookId || null,
+          snapshot: options.detached ? null : options.snapshot,
+          semanticContext: options.detached ? null : options.semanticContext,
           enabledSkills: options.enabledSkills,
           isVectorized: options.isVectorized,
           deepThinking: options.deepThinking,
           spoilerFree: options.spoilerFree,
-          memorySummary: options.thread.memorySummary,
-          getAvailableTools: options.getAvailableTools,
+          memorySummary: options.detached ? undefined : options.thread.memorySummary,
+          getAvailableTools: options.detached ? () => [] : options.getAvailableTools,
           signal,
         },
         userInput,
@@ -140,7 +156,9 @@ export class StreamingChat {
         const event = eventResult.value as any;
 
         if (signal.aborted) {
-          options.onAbort?.(fullText, toolCalls.length > 0 ? toolCalls : undefined);
+          await finish(() =>
+            options.onAbort?.(fullText, toolCalls.length > 0 ? toolCalls : undefined),
+          );
           return;
         }
 
@@ -174,7 +192,7 @@ export class StreamingChat {
             break;
 
           case "error":
-            options.onError(new Error(event.error));
+            await finish(() => options.onError(new Error(event.error)));
             return;
         }
 
@@ -183,28 +201,29 @@ export class StreamingChat {
 
       // If loop exited due to abort, call onAbort
       if (signal.aborted) {
-        options.onAbort?.(fullText, toolCalls.length > 0 ? toolCalls : undefined);
+        await finish(() =>
+          options.onAbort?.(fullText, toolCalls.length > 0 ? toolCalls : undefined),
+        );
       } else {
         const incompleteToolCalls = toolCalls.filter((toolCall) => toolCall.result === undefined);
         if (incompleteToolCalls.length > 0) {
-          options.onError(
-            new Error(
-              "The response stream ended before its tool call completed. Please try again.",
+          await finish(() =>
+            options.onError(
+              new Error(
+                "The response stream ended before its tool call completed. Please try again.",
+              ),
             ),
           );
           return;
         }
-        options.onComplete(fullText, toolCalls.length > 0 ? toolCalls : undefined);
+        await finish(() =>
+          options.onComplete(fullText, toolCalls.length > 0 ? toolCalls : undefined),
+        );
       }
     } catch (error) {
-      if (signal.aborted) {
-        return;
-      }
-      console.error("[StreamingChat] Error:", error);
-      if (error instanceof Error) {
-        console.error("[StreamingChat] Stack:", error.stack);
-      }
-      options.onError(error as Error);
+      if (terminal) throw error;
+      if (signal.aborted) await finish(() => options.onAbort?.(fullText));
+      else await finish(() => options.onError(error as Error));
     }
   }
 

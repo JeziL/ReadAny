@@ -21,6 +21,7 @@ const MAX_CACHE_ENTRIES = 8;
 const PROVIDER_TIMEOUT_MS = 45_000;
 
 interface CachedChapters {
+  version: string;
   chapters: FallbackChapter[];
   cachedAt: number;
 }
@@ -40,18 +41,21 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 
 class FallbackContentService {
   private provider: FallbackContentProvider | null = null;
+  private pending = new Map<string, { version: string; task: Promise<FallbackChapter[]> }>();
   private cache = new Map<string, CachedChapters>();
 
   setProvider(provider: FallbackContentProvider | null): void {
     this.provider = provider;
-    this.cache.clear();
+    this.clear();
   }
 
   clear(bookId?: string): void {
     if (bookId) {
+      this.pending.delete(bookId);
       this.cache.delete(bookId);
       return;
     }
+    this.pending.clear();
     this.cache.clear();
   }
 
@@ -60,13 +64,24 @@ class FallbackContentService {
       throw new Error("Fallback content provider is not registered");
     }
 
+    const version = JSON.stringify([book.format, book.filePath, book.fileHash ?? book.addedAt]);
+    const running = this.pending.get(book.id);
+    if (running?.version === version) return running.task;
     const cached = this.cache.get(book.id);
-    if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
+    if (cached?.version === version && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
       return cached.chapters;
     }
 
-    const chapters = await withTimeout(this.provider.getChapters(book), PROVIDER_TIMEOUT_MS);
-    this.cache.set(book.id, { chapters, cachedAt: Date.now() });
+    const task = withTimeout(this.provider.getChapters(book), PROVIDER_TIMEOUT_MS);
+    this.pending.set(book.id, { version, task });
+    let chapters: FallbackChapter[];
+    try {
+      chapters = await task;
+      if (this.pending.get(book.id)?.task !== task) return chapters;
+    } finally {
+      if (this.pending.get(book.id)?.task === task) this.pending.delete(book.id);
+    }
+    this.cache.set(book.id, { version, chapters, cachedAt: Date.now() });
 
     if (this.cache.size > MAX_CACHE_ENTRIES) {
       const oldestKey = this.cache.keys().next().value;

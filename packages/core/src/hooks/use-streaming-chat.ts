@@ -39,12 +39,29 @@ import {
 } from "../types/message";
 import type { MindmapPart } from "../types/message";
 
+function persistedCitations(parts: Part[]) {
+  const citations = parts
+    .filter((part): part is CitationPart => part.type === "citation")
+    .map(({ id, bookId, fileHash, cfi, chapterTitle, chapterIndex, text, citationIndex }) => ({
+      id,
+      bookId,
+      fileHash,
+      cfi,
+      chapterTitle,
+      chapterIndex,
+      text,
+      citationIndex,
+    }));
+  return citations.length ? citations : undefined;
+}
+
 function buildPartsOrder(parts: Part[]) {
   return parts.map((p) => {
     const base = {
-      type: p.type as "text" | "reasoning" | "tool_call" | "citation" | "mindmap",
+      type: p.type,
       id: p.id,
     };
+    if (p.type === "aborted") return { ...base, text: p.reason };
     if (p.type === "text") {
       return { ...base, text: (p as TextPart).text };
     }
@@ -58,7 +75,8 @@ function buildPartsOrder(parts: Part[]) {
     if (p.type === "citation") {
       return {
         ...base,
-        bookId: (p as CitationPart).bookId,
+        bookId: p.bookId,
+        fileHash: p.fileHash,
         chapterTitle: (p as CitationPart).chapterTitle,
         chapterIndex: (p as CitationPart).chapterIndex,
         cfi: (p as CitationPart).cfi,
@@ -83,6 +101,8 @@ function isMindmapResult(
 }
 
 export interface StreamingChatOptions {
+  readerSessionId?: string;
+  detached?: boolean;
   confirmChange?: ToolOptions["confirmChange"];
   book?: Book | null;
   semanticContext?: SemanticContext | null;
@@ -104,10 +124,11 @@ async function resolveFreshBook(
 ): Promise<Book | null> {
   if (!bookId) return fallback ?? null;
   try {
-    return (await getBook(bookId)) ?? fallback ?? null;
-  } catch (err) {
-    console.warn("[AI] Failed to refresh book state before streaming:", err);
-    return fallback ?? null;
+    const fresh = await getBook(bookId);
+    if (!fresh || fresh.deletedAt) throw new Error("BOOK_UNAVAILABLE");
+    return fresh;
+  } catch {
+    throw new Error(i18n.t("chat.citationOpenFailed"));
   }
 }
 
@@ -175,7 +196,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
       } = useChatStore.getState();
       const activeId = bookId ? bookActiveThreadIds[bookId] || null : generalActiveThreadId;
       const existing = activeId ? freshThreads.find((t) => t.id === activeId) : null;
-      if (existing) return existing;
+      if (existing && (existing.bookId || undefined) === bookId) return existing;
       return await createThread(bookId);
     },
     [createThread],
@@ -192,17 +213,25 @@ export function useStreamingChat(options?: StreamingChatOptions) {
       captured?: ReadingContext | null,
     ) => {
       const bookId = overrideBookId ?? options?.bookId;
-      const snapshot = bookId
-        ? captured === undefined
-          ? getReadingContextSnapshot(bookId)
-          : captured
-        : null;
+      const detached = options?.detached === true;
+      const snapshot =
+        !detached && bookId
+          ? captured === undefined
+            ? getReadingContextSnapshot(bookId, options?.readerSessionId)
+            : captured
+          : null;
       const sessionKey = getChatStreamingKey(bookId);
       const activeSession = useChatStore.getState().streamingSessions[sessionKey];
-      if ((!content.trim() && (!quotes || quotes.length === 0)) || activeSession?.isStreaming) {
+      if (
+        (!content.trim() && (!quotes || quotes.length === 0)) ||
+        activeSession?.isStreaming ||
+        activeStreams.has(sessionKey)
+      ) {
         return;
       }
 
+      const stream = new StreamingChat();
+      activeStreams.set(sessionKey, stream);
       const messageId = createMessageId();
       const initialMessage: MessageV2 = {
         id: messageId,
@@ -221,13 +250,17 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           await updateThreadTitle(thread.id, content.slice(0, 50));
         }
 
-        let aiPrompt = content.trim();
-        if (quotes && quotes.length > 0) {
-          const quotesText = quotes.map((q) => `> ${q.text}`).join("\n\n");
-          aiPrompt = content.trim()
-            ? `关于以下文本：\n${quotesText}\n\n${content.trim()}`
-            : `关于以下文本：\n${quotesText}\n\n请帮我分析这段文本。`;
-        }
+        const aiPrompt = quotes?.length
+          ? [
+              ...quotes.map((q) =>
+                q.text
+                  .split("\n")
+                  .map((line) => `> ${line}`)
+                  .join("\n"),
+              ),
+              content.trim() || "请帮我分析这段文本。",
+            ].join("\n\n")
+          : content.trim();
 
         const userMessageId = createMessageId();
         const userParts: Part[] = [];
@@ -271,18 +304,24 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           updatedAt: Date.now(),
         });
 
-        const stream = new StreamingChat();
-        activeStreams.set(sessionKey, stream);
-
-        const enabledSkills = await loadEnabledSkills();
+        const streamBook =
+          detached || stream.signal.aborted ? null : await resolveFreshBook(bookId, options?.book);
+        const stale = snapshot?.fileHash && snapshot.fileHash !== streamBook?.fileHash;
+        const enabledSkills =
+          detached || stream.signal.aborted || stale ? [] : await loadEnabledSkills();
 
         const updatedThread: Thread = {
           ...thread,
           messages: [...thread.messages, userMessage as any],
         };
-        const threadForStream = spoilerFree
-          ? updatedThread
-          : await maybeCompressThreadMemory(updatedThread, aiConfigOverride || aiConfig);
+        const threadForStream =
+          detached || spoilerFree || stale
+            ? updatedThread
+            : await maybeCompressThreadMemory(
+                updatedThread,
+                aiConfigOverride || aiConfig,
+                stream.signal,
+              );
         if (threadForStream.memoryMessageCount !== updatedThread.memoryMessageCount) {
           useChatStore.setState((storeState) => ({
             threads: storeState.threads.map((item) =>
@@ -355,10 +394,10 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           finishStreamingSession(sessionKey);
         };
 
-        const streamBook = await resolveFreshBook(bookId, options?.book);
         const streamIsVectorized = streamBook?.isVectorized ?? false;
 
         await stream.stream({
+          detached,
           thread: threadForStream,
           book: streamBook,
           bookId,
@@ -416,6 +455,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
               threadId: thread.id,
               role: "assistant" as const,
               content: textContent,
+              citations: persistedCitations(currentParts),
               toolCalls: currentParts
                 .filter((p) => p.type === "tool_call")
                 .map((p) => toolCallPartToMessageToolCall(p as ToolCallPart)),
@@ -466,6 +506,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
               threadId: thread.id,
               role: "assistant" as const,
               content: textContent,
+              citations: persistedCitations(currentParts),
               toolCalls: currentParts
                 .filter((p) => p.type === "tool_call")
                 .map((p) => toolCallPartToMessageToolCall(p as ToolCallPart)),
@@ -515,7 +556,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
               threadId: thread.id,
               role: "assistant" as const,
               content: textContent,
-              parts: currentParts,
+              citations: persistedCitations(currentParts),
               toolCalls: currentParts
                 .filter((p) => p.type === "tool_call")
                 .map((p) => toolCallPartToMessageToolCall(p as ToolCallPart)),
@@ -575,6 +616,7 @@ export function useStreamingChat(options?: StreamingChatOptions) {
               citation.text,
               citation.citationIndex,
             );
+            citationPart.fileHash = citation.fileHash;
             currentParts.push(citationPart);
             flushCurrentMessage();
           },
@@ -603,6 +645,8 @@ export function useStreamingChat(options?: StreamingChatOptions) {
       loadEnabledSkills,
       options?.book,
       options?.bookId,
+      options?.readerSessionId,
+      options?.detached,
       options?.semanticContext,
       options?.confirmChange,
     ],

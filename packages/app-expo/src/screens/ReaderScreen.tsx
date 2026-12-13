@@ -770,6 +770,8 @@ export function ReaderScreen({ route, navigation }: Props) {
 
       // Sync reading context for AI tools
       readingContextService.updateContext({
+        readerSessionId: route.key,
+        fileHash: book?.fileHash,
         bookId,
         bookTitle: book?.meta?.title || "",
         surroundingText: detail.textSnippet || "",
@@ -791,7 +793,7 @@ export function ReaderScreen({ route, navigation }: Props) {
       setSelection(detail);
       // Sync selection for AI tools
       if (detail.cfi) {
-        const chapter = readingContextService.getContext(bookId)?.currentChapter;
+        const chapter = readingContextService.getContext(bookId, route.key)?.currentChapter;
         readingContextService.updateSelection(
           {
             text: detail.text,
@@ -800,12 +802,13 @@ export function ReaderScreen({ route, navigation }: Props) {
             chapterTitle: chapter?.title || "",
           },
           bookId,
+          route.key,
         );
       }
     },
     onSelectionCleared: () => {
       setSelection(null);
-      readingContextService.clearSelection(bookId);
+      readingContextService.clearSelection(bookId, route.key);
     },
     onTap: () => {
       if (noteTooltipVisibleRef.current || Date.now() < suppressReaderTapUntilRef.current) {
@@ -1073,7 +1076,7 @@ export function ReaderScreen({ route, navigation }: Props) {
     loadAnnotations(bookId);
 
     return () => {
-      readingContextService.clearContext(bookId);
+      readingContextService.clearContext(bookId, route.key);
     };
   }, [bookId]);
 
@@ -1621,6 +1624,7 @@ export function ReaderScreen({ route, navigation }: Props) {
             const chapter = currentChapter;
             setSelection(null);
             navigation.navigate("BookChat", {
+              readerSessionId: route.key,
               bookId,
               selectedText,
               chapterTitle: chapter,
@@ -1775,7 +1779,7 @@ export function ReaderScreen({ route, navigation }: Props) {
           </TouchableOpacity>
           <TouchableOpacity
             style={s.floatingToolBtn}
-            onPress={() => navigation.navigate("BookChat", { bookId })}
+            onPress={() => navigation.navigate("BookChat", { bookId, readerSessionId: route.key })}
           >
             <BotIcon size={20} color="#fff" />
           </TouchableOpacity>
