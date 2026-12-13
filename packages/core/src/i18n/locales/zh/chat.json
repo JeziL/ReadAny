@@ -75,6 +75,7 @@
     "callingTool": "正在调用 {{toolName}}...",
     "responding": "正在回复...",
     "reasoningRunning": "正在思考...",
+    "activity": "思考与工具调用",
     "reasoningDone": "思考过程",
     "scrollToBottom": "回到底部",
     "loadingMindmap": "加载思维导图...",

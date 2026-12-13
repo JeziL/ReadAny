@@ -75,6 +75,7 @@
     "callingTool": "{{toolName}}を呼び出し中...",
     "responding": "応答中...",
     "reasoningRunning": "思考中...",
+    "activity": "思考とツール呼び出し",
     "reasoningDone": "推論完了",
     "scrollToBottom": "一番下へスクロール",
     "loadingMindmap": "マインドマップを読み込み中...",

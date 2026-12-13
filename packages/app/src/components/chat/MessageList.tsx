@@ -2,10 +2,12 @@
  * MessageList — scrollable message list with streaming support
  * Uses Part-based rendering for real-time updates
  */
+import { splitAssistantActivity } from "@readany/core/ai/assistant-activity";
 import type { CitationPart, MessageV2, QuotePart } from "@readany/core/types/message";
 import { ArrowDown, Check, Copy, Quote } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ActivityTimeline } from "./ActivityTimeline";
 import { PartRenderer } from "./PartRenderer";
 import { StreamingIndicator } from "./StreamingIndicator";
 
@@ -242,6 +244,8 @@ function MessageBubble({ message, onCitationClick, isStreaming, currentStep }: M
     message.parts.filter((p) => p.type === "citation") as CitationPart[],
   );
 
+  const { activity, content } = splitAssistantActivity(message.parts);
+
   // Show "thinking" indicator in gaps between parts, but NOT when:
   // - A text part is actively streaming (cursor handles that)
   // - A tool call is pending/running (the tool card already shows its own loading state)
@@ -252,6 +256,7 @@ function MessageBubble({ message, onCitationClick, isStreaming, currentStep }: M
     (lastPart.status === "pending" || lastPart.status === "running");
   const showGapIndicator =
     isStreaming &&
+    activity.length === 0 &&
     currentStep !== "idle" &&
     lastPart &&
     !isLastPartRunningText &&
@@ -259,7 +264,8 @@ function MessageBubble({ message, onCitationClick, isStreaming, currentStep }: M
 
   return (
     <div className="group flex w-full select-text flex-col gap-1">
-      {message.parts.map((part) => (
+      <ActivityTimeline parts={activity} isStreaming={isStreaming} currentStep={currentStep} />
+      {content.map((part) => (
         <PartRenderer
           key={part.id}
           part={part}

@@ -75,6 +75,7 @@
     "callingTool": "Llamando {{toolName}}...",
     "responding": "Respondiendo...",
     "reasoningRunning": "Pensando...",
+    "activity": "Razonamiento y llamadas a herramientas",
     "reasoningDone": "Razonamiento",
     "scrollToBottom": "Ir al final",
     "loadingMindmap": "Cargando mapa mental...",

@@ -75,6 +75,7 @@
     "callingTool": "{{toolName}} 호출 중...",
     "responding": "응답 중...",
     "reasoningRunning": "생각 중...",
+    "activity": "생각 및 도구 호출",
     "reasoningDone": "추론 완료",
     "scrollToBottom": "맨 아래로",
     "loadingMindmap": "마인드맵 로딩 중...",

@@ -1,6 +1,7 @@
 import { CheckIcon, ChevronDownIcon, CopyIcon } from "@/components/ui/Icon";
 import { fontSize as fs, radius, useColors, withOpacity } from "@/styles/theme";
 import type { ThemeColors } from "@/styles/theme";
+import { splitAssistantActivity } from "@readany/core/ai/assistant-activity";
 import type { CitationPart, MessageV2, QuotePart, TextPart } from "@readany/core/types/message";
 import * as Clipboard from "expo-clipboard";
 /**
@@ -20,6 +21,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { ActivityTimeline } from "./ActivityTimeline";
 import { PartRenderer } from "./PartRenderer";
 import { StreamingIndicator } from "./StreamingIndicator";
 
@@ -289,6 +291,8 @@ function MessageBubble({
     if (text) Clipboard.setStringAsync(text);
   };
 
+  const { activity, content } = splitAssistantActivity(message.parts);
+
   // Show gap indicator between parts when streaming
   const lastPart = message.parts[message.parts.length - 1];
   const isLastPartRunningText = lastPart?.type === "text" && lastPart.status === "running";
@@ -299,6 +303,7 @@ function MessageBubble({
     lastPart?.type === "reasoning" && lastPart.status === "running";
   const showGapIndicator =
     isStreaming &&
+    activity.length === 0 &&
     currentStep !== "idle" &&
     lastPart &&
     !isLastPartRunningText &&
@@ -307,8 +312,9 @@ function MessageBubble({
 
   return (
     <View style={s.assistantRow}>
+      <ActivityTimeline parts={activity} isStreaming={isStreaming} currentStep={currentStep} />
       <View>
-        {message.parts.map((part) => (
+        {content.map((part) => (
           <PartRenderer
             key={part.id}
             part={part}

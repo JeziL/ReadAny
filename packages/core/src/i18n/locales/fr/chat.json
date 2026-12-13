@@ -75,6 +75,7 @@
     "callingTool": "Appel de {{toolName}}...",
     "responding": "Réponse en cours...",
     "reasoningRunning": "Réflexion...",
+    "activity": "Réflexion et appels d’outils",
     "reasoningDone": "Raisonnement",
     "scrollToBottom": "Défiler vers le bas",
     "loadingMindmap": "Chargement de la carte mentale...",
