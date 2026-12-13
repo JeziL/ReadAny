@@ -207,7 +207,7 @@ it.each(["custom", "deepseek", "google"])(
 );
 
 it.each([
-  ["get_toc", { query: null, cursor: null }, "six"],
+  ["get_toc", { query: null, page: null }, "six"],
   ["read_chapter", { chapterId: "current", maxTokens: null, cursor: null }, "chapter_prefix"],
   ["read_passage", { anchor: "current", before: null, after: null }, "当前页"],
   ["getSkills", { task: null }, "availableSkills"],
@@ -222,3 +222,15 @@ it.each([
     expect(read).not.toHaveBeenCalled();
   },
 );
+
+it("exposes page numbers for TOC navigation and keeps opaque cursors on body reads and searches", async () => {
+  const { calls, error } = await runCall("custom", { page: "1" }, false, "get_toc");
+  expect(error).not.toHaveBeenCalled();
+  const schema = (name: string) =>
+    calls[0].tools.find((t) => t.function.name === name)?.function.parameters.properties;
+  expect(schema("get_toc")).toHaveProperty("page");
+  expect(schema("get_toc")).not.toHaveProperty("cursor");
+  expect(schema("read_chapter")).toHaveProperty("cursor");
+  expect(schema("search_book")).toHaveProperty("cursor");
+  expect(calls[1].messages.find((m) => m.role === "tool")?.content).toContain('"page":1');
+});

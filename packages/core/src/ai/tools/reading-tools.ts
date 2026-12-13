@@ -73,6 +73,12 @@ async function openDocument(options: Options): Promise<BookDocument> {
   };
 }
 
+const TOC_PAGE_SIZE = 60;
+
+function tocItem({ id, title, path }: Chapter) {
+  return { chapterId: id, title, path: path?.length ? path : undefined };
+}
+
 interface Cursor {
   key: string;
   index: number;
@@ -191,25 +197,67 @@ export function createReadingTools(options: Options): ToolDefinition[] {
   const tools: ToolDefinition[] = [
     {
       name: "get_toc",
-      description: spoilerFree
-        ? "List only chapter IDs and headings reached through the visible page. Optional heading filter."
-        : "List chapter IDs, titles and parent headings in reading order. Optional heading filter.",
-      parameters: { query: { type: "string", description: "Part of a title or a chapter label such as 第十二章 or 第12章" }, cursor },
+      description:
+        (spoilerFree
+          ? "List headings and IDs only through the visible page."
+          : "List chapter titles and IDs in reading order.") +
+        " For a known chapter, query its label directly across all allowed headings. lastItem previews the last match when more pages exist.",
+      parameters: {
+        query: {
+          type: "string",
+          description:
+            "Title substring or chapter label, e.g. 第十二章 or 第12章. Omit page when changing this filter.",
+        },
+        page: {
+          type: "number",
+          description:
+            "1-based page of matching headings. Default 1. For more, repeat the same query with nextPage.",
+        },
+      },
       async execute(args) {
+        // The TOC is already materialized and scoped. Random access needs no
+        // opaque continuation state, even if the model changes its filter.
         const doc = await openForReading();
         const query = normalizeHeading(String(args.query ?? ""));
-        const key = `toc:${query}`;
-        const { index } = resume(key, args.cursor);
-        const chapters = doc.chapters.filter((c) => normalizeHeading(c.title).includes(query));
-        const items = chapters
-          .slice(index, index + 60)
-          .map(({ id, title, path }) => ({ chapterId: id, title, path }));
-        const end = index + items.length;
+        const chapters = query
+          ? doc.chapters.filter((c) => normalizeHeading(c.title).includes(query))
+          : doc.chapters;
+        const total = chapters.length;
+        const totalPages = Math.ceil(total / TOC_PAGE_SIZE);
+        const requestedPage = args.page ?? 1;
+        // A model can carry the previous nextPage into a narrower filter.
+        // If the full filtered result fits, return it and report the actual page.
+        const page =
+          query &&
+          totalPages <= 1 &&
+          Number.isSafeInteger(requestedPage) &&
+          Number(requestedPage) > 1
+            ? 1
+            : requestedPage;
+        if (
+          typeof page !== "number" ||
+          !Number.isSafeInteger(page) ||
+          page < 1 ||
+          page > Math.max(1, totalPages)
+        ) {
+          return {
+            status: "error",
+            code: "INVALID_PAGE",
+            message: "Page outside the filtered directory. Omit page to start a new query.",
+            retryable: true,
+            totalPages,
+          };
+        }
+        const start = (page - 1) * TOC_PAGE_SIZE;
+        const more = page < totalPages;
         return {
           status: "ok",
-          items,
-          total: chapters.length,
-          nextCursor: end < chapters.length ? save(key, end) : undefined,
+          page,
+          totalPages,
+          total,
+          nextPage: more ? page + 1 : undefined,
+          lastItem: more ? tocItem(chapters[total - 1]) : undefined,
+          items: chapters.slice(start, start + TOC_PAGE_SIZE).map(tocItem),
         };
       },
     },

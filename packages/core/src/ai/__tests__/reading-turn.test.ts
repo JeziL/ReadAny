@@ -402,3 +402,67 @@ it("applies the configured input budget inside the live graph before a follow-up
   expect(requests[1]).not.toContain("长长");
   expect(requests[1]).toContain("question");
 });
+
+it("can refine the first TOC page and cite chapter 125 on a vectorized book", async () => {
+  const model = new FakeStreamingChatModel({ sleep: 0 });
+  model.bindTools = () => model;
+  const { stream, options } = testTurn(model);
+  options.isVectorized = true;
+  options.book.isVectorized = true;
+  options.thread.messages[0].content =
+    "请读取第一百二十五章，告诉我最后一份记录的暗号，并提供原文引用。";
+  const chapters = Array.from({ length: 125 }, (_, i) => ({
+    id: "entry-" + i,
+    title: "第" + (i + 1) + "章",
+    start: i,
+    end: i,
+  }));
+  const text = "最后一份记录的暗号是琥珀星桥。";
+  const read = vi.fn(async () => [{ text, cfi: "epubcfi(/6/250)" }]);
+  const close = registerEpubReader(async () => ({ chapters, read }));
+  const generate = model._streamResponseChunks.bind(model);
+  model._streamResponseChunks = async function* (messages, opts, manager) {
+    const results = messages
+      .filter((m) => m._getType() === "tool")
+      .map((m) => JSON.parse(String(m.content)));
+    const step = results.length;
+    if (step === 3) {
+      expect(results[2].segments[0].text).toBe(text);
+      model.chunks = [new AIMessageChunk("琥珀星桥 [[" + results[2].segments[0].sourceId + "]]")];
+    } else {
+      if (step === 1) expect(results[0]).toMatchObject({ nextPage: 2, totalPages: 3 });
+      if (step === 2)
+        expect(results[1]).toMatchObject({ status: "ok", total: 1, items: [{ title: "第125章" }] });
+      model.chunks = [
+        new AIMessageChunk({
+          content: "",
+          tool_calls: [
+            {
+              id: "lookup" + step,
+              type: "tool_call",
+              name: step === 2 ? "read_chapter" : "get_toc",
+              args:
+                step === 0
+                  ? {}
+                  : step === 1
+                    ? { query: "第一百二十五章", cursor: "cur_unissued" }
+                    : { chapterId: results[1].items[0].chapterId },
+            },
+          ],
+        }),
+      ];
+    }
+    yield* generate(messages, opts, manager);
+  };
+  try {
+    await stream.stream(options);
+    expect(options.onError).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledExactlyOnceWith("entry-124");
+    expect(options.onCitation).toHaveBeenCalledWith(
+      expect.objectContaining({ chapterTitle: "第125章", text }),
+    );
+    expect(options.onComplete).toHaveBeenCalledWith("琥珀星桥 [1]", expect.any(Array));
+  } finally {
+    close();
+  }
+});

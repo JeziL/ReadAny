@@ -1,6 +1,8 @@
-# ReadAny AI Assistant 现代化重构计划
+# ReadAny AI 助手现代化重构记录
 
-**状态**　P5 代码清理和 Android 预览包回退演练已完成，待跨端与真实模型验收　·　**基线**　`main@0ae7b6b2`　·　**分支**　`codex/ai-assistant-modernization`　·　2026-12-13
+**状态**　AI 助手重构已完成（P0–P5）　·　**完成日期**　2026-12-13　·　**基线**　`main@0ae7b6b2`　·　**开发分支**　`codex/ai-assistant-modernization`
+
+桌面与 Expo 已统一使用新的阅读助手，旧运行时清理和目录分页修复均已完成。Android 预览包已完成覆盖升级和回退演练。长期稳定性观察、iOS 与桌面回退演练、真实模型质量和成本评测仍列为发布前验收项，详见第 8 节。
 
 ### P5 开发与回退说明
 
@@ -8,9 +10,17 @@
 - **书内**　固定使用 `get_toc`、`read_chapter`、`read_passage`、`search_book` 读取授权范围。索引仅增强检索。模型传给目录的章节标签支持中文数字和阿拉伯数字，重名时返回多个候选。章节匹配仅作用于授权目录与工具参数。保留非 EPUB 的格式提取适配器。普通模式还可查本书 `get_annotations`，防剧透时禁用批注。
 - **全局**　`search_library` 分页返回书目，可用 `untagged` 筛选未打标签的书。取样需明确指定单本书的 `bookId` 和 `includeSample`，只返回文件哈希匹配的索引摘录，最多 1500 字符，缺失时只用元数据。全局 `get_annotations` 按 `type` 查询笔记或高亮，`get_reading_stats` 查询阅读统计。书内和全局均保留技能与思维导图，书库写入必须经过全局确认入口。
 - **历史兼容**　已删除旧的上下文分类接口、两套阅读工具、分析和引用登记工具、独立章节解析器、桌面代理与重复导出。旧名称只在[显示层](../packages/core/src/ai/tool-call-state.ts)、[消息转换](../packages/core/src/utils/chat-utils.ts)与测试样本中解释。无需迁移或重写存量消息和索引。回放工具卡片不触发执行，旧参数与原始结果不随下一轮重新发出。
-- **回归**　2026-12-13 Core 676 项、CLI 128 项、Expo 21 项通过，已移除仅面向废弃实现的测试。Core 和 Expo 类型检查、桌面生产构建、Android ARM64 Preview 构建通过。重点见[不同问法和索引状态](../packages/core/src/ai/__tests__/reading-agent-tools.test.ts)、[权限及旧名称](../packages/core/src/ai/__tests__/tools.test.ts)、[存量历史](../packages/core/src/ai/__tests__/runtime.test.ts)与[旧引用](../packages/core/src/utils/chat-utils.test.ts)。
+- **回归**　目录分页修复后，Core 680 项、CLI 128 项、Expo 21 项测试通过。Core 和 Expo 类型检查、桌面生产构建、Android ARM64 Preview 构建通过。重点见[不同问法和索引状态](../packages/core/src/ai/__tests__/reading-agent-tools.test.ts)、[权限及旧名称](../packages/core/src/ai/__tests__/tools.test.ts)、[存量历史](../packages/core/src/ai/__tests__/runtime.test.ts)与[旧引用](../packages/core/src/utils/chat-utils.test.ts)。
 - **Android 回退演练**　在 Android 14 ARM64 模拟器上使用同包名、同签名、同版本号 1.3.7 的 Preview 包。用 P3/P4（`26a7cd91`）导入 125 章样书，生成书库会话。覆盖安装 P5 后，从历史打开同一对话并追问。模拟端点确认实际请求从 `listBooks` 切换到 `search_library`，并在书内收到第 1 章原文。点击引用可回到原文。覆盖回退到 P3/P4，再次升级到 P5，两次都能重开书内会话并跳转。旧版对未知工具会显示原名。全程未卸载或清库。模拟端点固定了工具选择，不能验证模型的自主决策。
 - **发布边界**　未完成长期稳定性观察、iOS 和桌面回退演练及第 8 节真实模型评测。发布回退需使用同签名并满足目标平台安装规则的稳定构建。Android 正式渠道如需更高版本号，应以稳定代码重新打包。
+
+### P5 目录翻页修复
+
+旧版 `get_toc` 每页返回 60 项，续页需要原样回传本轮同一筛选条件产生的游标。先浏览第一页，再更换筛选词并沿用旧游标，或回传模型自行构造的游标，均能复现第二次调用报 `STALE_CURSOR`。目录查询不依赖向量索引。
+
+[目录工具](../packages/core/src/ai/tools/reading-tools.ts)现在先取得本轮允许访问的目录，再按 `query` 筛选全部可见标题，通过从 1 开始的 `page` 分页。可用 `nextPage` 继续，尚有后续页时 `lastItem` 预览最后一个匹配项。若更换筛选词后结果只有一页，携带上次的后续页码也会返回完整匹配结果。正文续读和原文搜索仍校验游标。
+
+[会话回归](../packages/core/src/ai/__tests__/reading-turn.test.ts)使用已向量化标志和模拟模型，验证先浏览目录，再按“第一百二十五章”查询、读取及引用。[工具测试](../packages/core/src/ai/__tests__/reading-tools.test.ts)同时覆盖无索引、翻至第三页和防剧透范围。Android 14 使用本地模拟端点和未向量化的 125 章样书对照测试。第二次调用带无效旧游标时，原 P5 包复现错误，修复包返回第 125 章并可点击引用定位到暗号所在段落。重新构建 Android 时若只改了共享包，需确认 Gradle 重新执行 JS 打包任务，可用 `:app:createBundleReleaseJsAndAssets --rerun :app:assembleRelease`。
 
 ### 第二批实施记录
 
@@ -170,7 +180,7 @@ Expo 在 [App.tsx](../packages/app-expo/src/App.tsx) 管理按需启动的提取
 | 新能力 | 参数与语义 | 现有能力归宿 |
 | --- | --- | --- |
 | 自动提供阅读状态 | 书名、位置、章节路径、进度、选区和可见文字随请求附带，缺失或裁剪要标明 | 合并 `getCurrentChapter`、`getReadingProgress`、`getSelection`。不再为查看已知状态往返一次 |
-| `get_toc` | 可选 `query, parentId, cursor, limit`，返回真实目录与候选 ID。重名时给父路径、卷号和邻近项 | 合并 `ragToc`、`fallbackToc`、`resolveChapterReference`。保留工具内编号和标题匹配，禁止从原始提问触发 |
+| `get_toc` | 可选 `query, page`，返回真实目录与候选 ID。重名时给父路径、卷号和邻近项 | 合并 `ragToc`、`fallbackToc`、`resolveChapterReference`。保留工具内编号和标题匹配，禁止从原始提问触发 |
 | `read_chapter` | `chapterId, cursor?, maxTokens?`，允许 `current`，解析到本轮冻结 ID。未知位置返回明确错误 | 合并两套章节工具。摘要、比较、论证和实体提取由模型基于原文完成 |
 | `read_passage` | `anchor, before?, after?`，锚点可为当前位置、选区或来源 ID，返回邻近段落 | 替代 `getSurroundingContext` 和按章首模拟的上下文 |
 | `search_book` | `query, scope?, order?, limit?, cursor?`，支持按相关度或文中顺序，精确匹配可选 | 合并 `ragSearch`、`fallbackSearch` 和 `findQuotes`，不要求模型懂向量库 |

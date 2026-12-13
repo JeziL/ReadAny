@@ -95,29 +95,88 @@ describe("model-facing reading tools", () => {
     expect(open).toHaveBeenCalledTimes(1);
     expect(read).toHaveBeenCalledExactlyOnceWith("VI");
   });
-  it("pages past 100 titles, scopes the cursor to its query and opens only the requested chapter", async () => {
-    const { run, read, open } = fixture();
+  it.each([false, true])(
+    "filters the full TOC after browsing page 1 (indexed: %s)",
+    async (indexed) => {
+      const { run, open, read } = fixture(snapshot, undefined, indexed);
+      open.mockResolvedValue({
+        chapters: Array.from({ length: 125 }, (_, i) => ({
+          id: "id-" + (i + 1),
+          title: "第" + (i + 1) + "章",
+          start: i,
+          end: i,
+        })),
+        read,
+      });
+      const first = (await run("get_toc", {})) as { nextPage: number };
+      expect(first).toMatchObject({
+        page: 1,
+        total: 125,
+        totalPages: 3,
+        nextPage: 2,
+        lastItem: { chapterId: "id-125", title: "第125章" },
+      });
+      expect(first).not.toHaveProperty("nextCursor");
+      const next = (await run("get_toc", { page: first.nextPage })) as {
+        items: { chapterId: string }[];
+        nextPage: number;
+      };
+      expect(next.items[40].chapterId).toBe("id-101");
+      const last = (await run("get_toc", { page: next.nextPage })) as { items: unknown[] };
+      expect(last.items).toHaveLength(5);
+      expect(last).toMatchObject({ page: 3, nextPage: undefined });
+      expect(await run("get_toc", { query: "第一百二十五章", cursor: "60" })).toMatchObject({
+        total: 1,
+        items: [{ chapterId: "id-125", title: "第125章" }],
+      });
+      expect(await run("get_toc", { query: "第125章", page: first.nextPage })).toMatchObject({
+        page: 1,
+        totalPages: 1,
+        items: [{ chapterId: "id-125" }],
+      });
+      expect(read).not.toHaveBeenCalled();
+      await run("read_chapter", { chapterId: next.items[40].chapterId });
+      expect(read).toHaveBeenCalledExactlyOnceWith("id-101");
+    },
+  );
+
+  it("paginates only matching headings within the protected directory", async () => {
+    const { run, open, read } = fixture(
+      {
+        ...snapshot,
+        currentPosition: { cfi: "point", percentage: 90 },
+      },
+      undefined,
+      true,
+      true,
+    );
+    const allowed = Array.from({ length: 122 }, (_, i) => ({
+      id: String(i),
+      title: i % 2 ? "Match" : "Other",
+      start: i,
+      end: i,
+    }));
     open.mockResolvedValue({
-      chapters: Array.from({ length: 125 }, (_, i) => ({
-        id: String(i + 1),
-        title: `Part ${i + 1}`,
-        start: i,
-        end: i,
-      })),
+      chapters: [...allowed, { id: "secret", title: "Match secret", start: 122, end: 122 }],
+      chaptersThrough: async () => allowed,
+      readThrough: read,
       read,
     });
-    const first = (await run("get_toc", {})) as { nextCursor: string };
-    expect(first.nextCursor).toBeTruthy();
-    await expect(
-      run("get_toc", { query: "Other", cursor: first.nextCursor }),
-    ).resolves.toMatchObject({ code: "STALE_CURSOR" });
-    const next = (await run("get_toc", { cursor: first.nextCursor })) as {
-      items: { chapterId: string }[];
-    };
-    expect(next.items[40].chapterId).toBe("101");
+    const first = await run("get_toc", { query: "Match" });
+    expect(first).toMatchObject({ total: 61, nextPage: 2, lastItem: { chapterId: "121" } });
+    expect(JSON.stringify(first)).not.toContain("secret");
+    expect(await run("get_toc", { query: "Match", page: 2 })).toMatchObject({
+      total: 61,
+      items: [{ chapterId: "121" }],
+    });
+    for (const page of [-1, 0, 1.5, 3]) {
+      expect(await run("get_toc", { query: "Match", page })).toMatchObject({
+        code: "INVALID_PAGE",
+        totalPages: 2,
+        retryable: true,
+      });
+    }
     expect(read).not.toHaveBeenCalled();
-    await run("read_chapter", { chapterId: next.items[40].chapterId });
-    expect(read).toHaveBeenCalledExactlyOnceWith("101");
   });
   it("never reads the active book on a missing or mismatched location", async () => {
     for (const context of [null, { ...snapshot, bookId: "b" }]) {
