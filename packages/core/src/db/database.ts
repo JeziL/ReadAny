@@ -101,6 +101,7 @@ export {
 
 export {
   getChunks,
+  getIndexedBookSample,
   insertChunks,
   deleteChunks,
   getVectorIndexProvenance,

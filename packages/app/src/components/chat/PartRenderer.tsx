@@ -3,7 +3,7 @@
  * Renders individual parts of a message (text, reasoning, tool calls, citations)
  */
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { getBookSearchLabel, getChapterReadLabel } from "@readany/core/ai/tool-call-state";
+import { getBookSearchLabel, getChapterReadLabel, getToolLabel } from "@readany/core/ai/tool-call-state";
 import type {
   AbortedPart,
   CitationPart,
@@ -193,43 +193,6 @@ function ReasoningPartView({ part }: { part: ReasoningPart }) {
   );
 }
 
-const TOOL_LABEL_KEYS: Record<string, string> = {
-  tagBooks: "toolLabels.tagBooks",
-  listBookGroups: "toolLabels.manageBookGroups",
-  manageBookGroups: "toolLabels.manageBookGroups",
-  manageBookTags: "toolLabels.manageBookTags",
-  updateBookMetadata: "toolLabels.updateBookMetadata",
-  get_toc: "toolLabels.ragToc",
-  search_book: "toolLabels.ragSearch",
-  read_chapter: "toolLabels.fallbackChapterContext",
-  read_passage: "toolLabels.getSurroundingContext",
-  ragSearch: "toolLabels.ragSearch",
-  ragToc: "toolLabels.ragToc",
-  ragContext: "toolLabels.ragContext",
-  resolveChapterReference: "toolLabels.resolveChapterReference",
-  summarize: "toolLabels.summarize",
-  extractEntities: "toolLabels.extractEntities",
-  analyzeArguments: "toolLabels.analyzeArguments",
-  findQuotes: "toolLabels.findQuotes",
-  getAnnotations: "toolLabels.getAnnotations",
-  addCitation: "toolLabels.addCitation",
-  compareSections: "toolLabels.compareSections",
-  getCurrentChapter: "toolLabels.getCurrentChapter",
-  getSelection: "toolLabels.getSelection",
-  getReadingProgress: "toolLabels.getReadingProgress",
-  getRecentHighlights: "toolLabels.getRecentHighlights",
-  getSurroundingContext: "toolLabels.getSurroundingContext",
-  listBooks: "toolLabels.listBooks",
-  searchAllHighlights: "toolLabels.searchAllHighlights",
-  searchAllNotes: "toolLabels.searchAllNotes",
-  getReadingStats: "toolLabels.getReadingStats",
-  getSkills: "toolLabels.getSkills",
-  mindmap: "toolLabels.mindmap",
-  fallbackToc: "toolLabels.fallbackToc",
-  fallbackSearch: "toolLabels.fallbackSearch",
-  fallbackChapterContext: "toolLabels.fallbackChapterContext",
-};
-
 function ToolCallPartView({ part }: { part: ToolCallPart }) {
   const { t } = useTranslation();
   const noticeMessage = part.notice || "";
@@ -262,11 +225,10 @@ function ToolCallPartView({ part }: { part: ToolCallPart }) {
     ? t(search.key, search.values)
     : chapter
       ? t(chapter.key, { title: chapter.title })
-      : TOOL_LABEL_KEYS[part.name]
-        ? t(TOOL_LABEL_KEYS[part.name])
-        : part.name;
-  const queryText = part.args.query ? String(part.args.query) : "";
-  const scopeText = part.args.scope ? String(part.args.scope) : "";
+      : t(getToolLabel(part.name), { defaultValue: part.name });
+  const args = part.args ?? {};
+  const queryText = args.query ? String(args.query) : "";
+  const scopeText = args.scope ? String(args.scope) : "";
   const errorMessage =
     part.error ||
     (part.result && typeof part.result === "object"
@@ -338,13 +300,13 @@ function ToolCallPartView({ part }: { part: ToolCallPart }) {
                 </div>
               )}
 
-              {Object.keys(part.args).length > 0 && (
+              {Object.keys(args).length > 0 && (
                 <div>
                   <h4 className="mb-1.5 text-xs font-medium text-muted-foreground">
                     {t("common.params")}
                   </h4>
                   <div className="rounded border border-border bg-background p-2 font-mono text-xs break-all">
-                    {Object.entries(part.args).map(([key, value]) => (
+                    {Object.entries(args).map(([key, value]) => (
                       <div key={key} className="mb-0.5 last:mb-0">
                         <span className="text-muted-foreground">{key}:</span>{" "}
                         <span className="text-foreground">

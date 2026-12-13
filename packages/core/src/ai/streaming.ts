@@ -3,7 +3,7 @@
  * Uses LangGraph reading agent for unified model support with tool calling.
  * Supports OpenAI-compatible, Anthropic Claude, and Google Gemini providers.
  */
-import type { AIConfig, Book, SemanticContext, Skill, Thread } from "../types";
+import type { AIConfig, Book, Skill, Thread } from "../types";
 import { streamReadingAgent } from "./agents/reading-agent";
 import type { ReadingAgentOptions } from "./agents/reading-agent";
 import { processMessages } from "./message-pipeline";
@@ -14,7 +14,6 @@ export interface StreamingOptions {
   thread: Thread;
   book: Book | null;
   bookId?: string | null;
-  semanticContext: SemanticContext | null;
   enabledSkills: Skill[];
   isVectorized: boolean;
   aiConfig: AIConfig;
@@ -111,7 +110,6 @@ export class StreamingChat {
             ? null
             : options.book?.id || options.bookId || options.thread.bookId || null,
           snapshot: options.detached ? null : options.snapshot,
-          semanticContext: options.detached ? null : options.semanticContext,
           enabledSkills: options.enabledSkills,
           isVectorized: options.isVectorized,
           deepThinking: options.deepThinking,

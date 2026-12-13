@@ -119,7 +119,6 @@ async function runCall(
         surroundingText: "当前页",
       } as ReadingContext,
       getAvailableTools,
-      semanticContext: null,
       enabledSkills: [],
       isVectorized: false,
       spoilerFree,

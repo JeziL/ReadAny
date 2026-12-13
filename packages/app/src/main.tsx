@@ -81,7 +81,7 @@ setEmbeddingWorkerFactory(
 /**
  * The vectorization pipeline configures its embedding source independently from
  * search. Keep the query-side service aligned with the active vector-model setting
- * so Reader Agent ragSearch can generate query embeddings as well.
+ * so search_book can generate query embeddings as well.
  */
 function configureRagSearchFromVectorModelStore(): void {
   const state = useVectorModelStore.getState();

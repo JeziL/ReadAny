@@ -114,3 +114,45 @@ it("does not copy notes, arguments or endpoint payloads into stored tool results
     log.mockRestore();
   }
 });
+
+it("renders retired tools without reusing their arguments or raw results in follow-up requests", () => {
+  const thread = {
+    bookId: "a",
+    messages: [
+      { role: "user", content: "question" },
+      {
+        role: "assistant",
+        content: "answer",
+        toolCalls: [
+          {
+            id: "old",
+            name: "ragContext",
+            args: { chapterIndex: 5 },
+            result: { text: "private source" },
+            status: "completed",
+          },
+          {
+            id: "old2",
+            name: "fallbackToc",
+            args: {},
+            result: { items: ["private heading"] },
+            status: "completed",
+          },
+        ],
+      },
+      { role: "user", content: "follow-up" },
+    ],
+  } as Thread;
+  const original = JSON.stringify(thread);
+  expect(convertToMessageV2(thread.messages)[1].parts).toMatchObject([
+    { type: "tool_call", name: "ragContext" },
+    { type: "tool_call", name: "fallbackToc" },
+    { type: "text", text: "answer" },
+  ]);
+  expect(processMessages(thread).messages).toEqual([
+    { role: "user", content: "question" },
+    { role: "assistant", content: "answer" },
+    { role: "user", content: "follow-up" },
+  ]);
+  expect(JSON.stringify(thread)).toBe(original);
+});

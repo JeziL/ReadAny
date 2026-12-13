@@ -198,19 +198,6 @@ class ReadingContextService {
     this.scheduleSnapshotWrite();
   }
 
-  setOperationType(type: ReadingContext["operationType"]): void {
-    if (!this.context) return;
-
-    this.context = {
-      ...this.context,
-      operationType: type,
-      timestamp: Date.now(),
-    };
-
-    this.debouncedNotify();
-    this.scheduleSnapshotWrite();
-  }
-
   clearContext(bookId?: string, sessionId?: string): void {
     if (bookId) {
       for (const [key, value] of this.contexts) {

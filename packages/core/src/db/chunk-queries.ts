@@ -1,6 +1,23 @@
 import type { Chunk, VectorIndexProvenance } from "../types";
 import { getDB, getLocalDB, serializeEmbedding, deserializeEmbedding } from "./db-core";
 
+/** Only sample the installed edition. Avoid reading the whole index and its embeddings. */
+export async function getIndexedBookSample(bookId: string, fileHash: string) {
+  const db = await getLocalDB();
+  const rows = await db.select<{ chapter_title: string; excerpt: string }>(
+    `SELECT c.chapter_title, substr(c.content, 1, 1500) AS excerpt
+       FROM chunks c JOIN vector_index_provenance p ON p.book_id = c.book_id
+      WHERE c.book_id = ? AND p.file_hash = ?
+      ORDER BY c.chapter_index, c.id LIMIT 5`,
+    [bookId, fileHash],
+  );
+  if (!rows.length) return null;
+  return {
+    headings: [...new Set(rows.map((row) => row.chapter_title))],
+    excerpt: rows.map((row) => row.excerpt).join("\n").slice(0, 1500),
+  };
+}
+
 export async function getChunks(bookId: string): Promise<Chunk[]> {
   const database = await getLocalDB();
   const rows = await database.select<{

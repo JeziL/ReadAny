@@ -4,7 +4,6 @@ import { buildSystemPrompt } from "../system-prompt";
 const context = {
   book: null,
   bookId: "a",
-  semanticContext: null,
   userLanguage: "zh",
   memorySummary: "Secret ending 9876",
   snapshot: {

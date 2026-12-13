@@ -1,10 +1,9 @@
-import type { Book, ReadingContext, SemanticContext } from "../types";
+import type { Book, ReadingContext } from "../types";
 
 interface PromptContext {
   book: Book | null;
   bookId?: string | null;
   snapshot?: ReadingContext | null;
-  semanticContext: SemanticContext | null;
   userLanguage: string;
   spoilerFree?: boolean;
   memorySummary?: string;
@@ -60,9 +59,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
               visibleExcerpt: snapshot.surroundingText.slice(0, 2000),
               excerptTruncated: snapshot.surroundingText.length > 2000,
             }
-          : ctx.spoilerFree
-            ? null
-            : ctx.semanticContext,
+          : null,
       }),
     );
   }

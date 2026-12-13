@@ -14,6 +14,7 @@ import { search } from "../../rag/search";
 import type { Book, ReadingContext } from "../../types";
 import { fallbackContentService } from "../fallback-content-service";
 import type { ReadingSources } from "../reading-sources";
+import { normalizeHeading } from "./heading";
 import type { ToolDefinition } from "./tool-types";
 
 interface Options {
@@ -191,17 +192,15 @@ export function createReadingTools(options: Options): ToolDefinition[] {
     {
       name: "get_toc",
       description: spoilerFree
-        ? "List only chapter IDs and headings reached through the visible page. Optional title substring filter."
-        : "List chapter IDs, titles and parent headings in reading order. Optional title substring filter.",
-      parameters: { query: { type: "string", description: "Part of a chapter title" }, cursor },
+        ? "List only chapter IDs and headings reached through the visible page. Optional heading filter."
+        : "List chapter IDs, titles and parent headings in reading order. Optional heading filter.",
+      parameters: { query: { type: "string", description: "Part of a title or a chapter label such as 第十二章 or 第12章" }, cursor },
       async execute(args) {
         const doc = await openForReading();
-        const query = String(args.query ?? "")
-          .trim()
-          .toLowerCase();
+        const query = normalizeHeading(String(args.query ?? ""));
         const key = `toc:${query}`;
         const { index } = resume(key, args.cursor);
-        const chapters = doc.chapters.filter((c) => c.title.toLowerCase().includes(query));
+        const chapters = doc.chapters.filter((c) => normalizeHeading(c.title).includes(query));
         const items = chapters
           .slice(index, index + 60)
           .map(({ id, title, path }) => ({ chapterId: id, title, path }));

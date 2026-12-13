@@ -125,3 +125,20 @@ export function getBookSearchLabel(part: ToolCallPart) {
     values: { matches: result.totalMatches, scanned: progress.scanned, total: progress.total },
   };
 }
+
+// Compatibility belongs to display only. Never turn a saved tool name into a live call.
+const historicalLabels = new Map([
+  ["ragSearch", "search_book"],
+  ["ragToc", "get_toc"],
+  ["getSurroundingContext", "read_passage"],
+  ["fallbackChapterContext", "read_chapter"],
+  ["getAnnotations", "get_annotations"],
+  ["listBooks", "search_library"],
+  ["getReadingStats", "get_reading_stats"],
+  ["classifyBooks", "search_library"],
+]);
+
+export function getToolLabel(name: string) {
+  if (name === "listBookGroups") return "toolLabels.manageBookGroups";
+  return "toolLabels." + (historicalLabels.get(name) ?? name);
+}

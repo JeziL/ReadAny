@@ -22,7 +22,6 @@ import type {
   Part,
   ReadingContext,
   ReasoningPart,
-  SemanticContext,
   Skill,
   TextPart,
   Thread,
@@ -105,7 +104,6 @@ export interface StreamingChatOptions {
   detached?: boolean;
   confirmChange?: ToolOptions["confirmChange"];
   book?: Book | null;
-  semanticContext?: SemanticContext | null;
   bookId?: string;
 }
 
@@ -402,7 +400,6 @@ export function useStreamingChat(options?: StreamingChatOptions) {
           book: streamBook,
           bookId,
           snapshot,
-          semanticContext: options?.semanticContext || null,
           enabledSkills,
           isVectorized: streamIsVectorized,
           aiConfig: aiConfigOverride || aiConfig,
@@ -647,7 +644,6 @@ export function useStreamingChat(options?: StreamingChatOptions) {
       options?.bookId,
       options?.readerSessionId,
       options?.detached,
-      options?.semanticContext,
       options?.confirmChange,
     ],
   );

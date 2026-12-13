@@ -70,7 +70,6 @@ describe("streamReadingAgent tool registration", () => {
         aiConfig: makeAIConfig(),
         book: null,
         bookId: "book-1",
-        semanticContext: null,
         enabledSkills: [],
         isVectorized: false,
         getAvailableTools,
@@ -98,7 +97,6 @@ describe("streamReadingAgent tool registration", () => {
         aiConfig: makeAIConfig(),
         book: null,
         bookId: "book-1",
-        semanticContext: null,
         enabledSkills: [],
         isVectorized: false,
         getAvailableTools,
@@ -133,7 +131,6 @@ describe("streamReadingAgent tool registration", () => {
         aiConfig: makeAIConfig(),
         book: null,
         bookId: "book-1",
-        semanticContext: null,
         enabledSkills: [],
         isVectorized: false,
         getAvailableTools,
@@ -178,7 +175,6 @@ describe("streamReadingAgent tool registration", () => {
         aiConfig: makeAIConfig(),
         book: null,
         bookId: "book-1",
-        semanticContext: null,
         enabledSkills: [],
         isVectorized: false,
         getAvailableTools: () => tools,
@@ -222,7 +218,6 @@ describe("streamReadingAgent tool registration", () => {
         aiConfig: makeAIConfig(),
         book: null,
         bookId: "book-1",
-        semanticContext: null,
         enabledSkills: [],
         isVectorized: false,
         getAvailableTools: () => tools,
@@ -339,7 +334,6 @@ describe("streamReadingAgent tool registration", () => {
         aiConfig: makeAIConfig(),
         book: null,
         bookId: "book-1",
-        semanticContext: null,
         enabledSkills: [],
         isVectorized: false,
         getAvailableTools,
@@ -416,7 +410,6 @@ describe("streamReadingAgent tool registration", () => {
         aiConfig: makeAIConfig(),
         book: null,
         bookId: "book-1",
-        semanticContext: null,
         enabledSkills: [],
         isVectorized: false,
         getAvailableTools,
@@ -474,7 +467,6 @@ describe("streamReadingAgent tool registration", () => {
         aiConfig: makeAIConfig(),
         book: null,
         bookId: "book-1",
-        semanticContext: null,
         enabledSkills: [],
         isVectorized: false,
         getAvailableTools,
@@ -511,7 +503,6 @@ describe("streamReadingAgent tool registration", () => {
             aiConfig: makeAIConfig(),
             book: null,
             bookId: "book-1",
-            semanticContext: null,
             enabledSkills: [],
             isVectorized,
             getAvailableTools,
@@ -531,14 +522,22 @@ describe("streamReadingAgent tool registration", () => {
         });
       }
     }
-    expect(configurations[0].tools.map(([name]: string[]) => name)).toContain("read_chapter");
+    expect(configurations[0].tools.map(([name]: string[]) => name)).toEqual([
+      "get_toc",
+      "read_chapter",
+      "read_passage",
+      "search_book",
+      "get_annotations",
+      "mindmap",
+      "getSkills",
+    ]);
     for (const config of configurations) expect(config).toEqual(configurations[0]);
   });
 
   it("reuses duplicate search requests within the same turn", async () => {
     const searchCalls: string[] = [];
     const searchTool: ToolDefinition = {
-      name: "ragSearch",
+      name: "search_book",
       description: "Search book content",
       parameters: {
         query: { type: "string", description: "query", required: true },
@@ -569,7 +568,6 @@ describe("streamReadingAgent tool registration", () => {
         aiConfig: makeAIConfig(),
         book: null,
         bookId: "book-1",
-        semanticContext: null,
         enabledSkills: [],
         isVectorized: true,
         getAvailableTools: () => [searchTool],
@@ -579,7 +577,7 @@ describe("streamReadingAgent tool registration", () => {
       void event;
     }
 
-    const wrappedSearchTool = capturedTools.find((tool) => tool.name === "ragSearch");
+    const wrappedSearchTool = capturedTools.find((tool) => tool.name === "search_book");
     expect(wrappedSearchTool).toBeDefined();
 
     const first = JSON.parse(await wrappedSearchTool.func({ query: "主角是谁" }));

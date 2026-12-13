@@ -1,15 +1,4 @@
-/**
- * Library Tools — listBooks, searchAllHighlights, searchAllNotes, readingStats, classifyBooks,
- * tagBooks, manageBookTags, updateBookMetadata, manageBookGroups
- */
-import {
-  getAllHighlights,
-  getAllNotes,
-  getBook,
-  getBooks,
-  getChunks,
-  getReadingSessionsByDateRange,
-} from "../../db/database";
+import { getBooks, getIndexedBookSample, getReadingSessionsByDateRange } from "../../db/database";
 import { z } from "zod";
 import type { LibraryPlan } from "./library-plan";
 
@@ -206,16 +195,23 @@ function pageBounds(args: Record<string, unknown>) {
 }
 
 /** List all books in the user's library */
-export function createListBooksTool(): ToolDefinition {
+export function createSearchLibraryTool(allowSample: boolean): ToolDefinition {
   return {
-    name: "listBooks",
+    name: "search_library",
     description:
-      "List all books in the user's library, including titles, authors, reading progress, and basic metadata. Use this when the user asks about their books, reading list, or library.",
+      "Search library metadata, tags and progress. Page with nextOffset. To categorize books, filter by untagged and infer suitable tags from the evidence.",
     parameters: {
-      reasoning: {
-        type: "string",
-        description: "Brief explanation of why you are calling this tool",
-      },
+      bookId: { type: "string", description: "Filter by an exact ID from the library" },
+      untagged: { type: "boolean", description: "Only return books with no tags" },
+      ...(allowSample
+        ? {
+            includeSample: {
+              type: "boolean" as const,
+              description:
+                "With one exact bookId only. Request a short, incomplete sample from a verified index if available.",
+            },
+          }
+        : {}),
       search: {
         type: "string",
         description: "Search keyword to filter by title or author",
@@ -235,7 +231,12 @@ export function createListBooksTool(): ToolDefinition {
       const { offset, end } = pageBounds(args);
       const searchTerm = (args.search as string)?.toLowerCase();
       const status = args.status as string | undefined;
-      let books = await getBooks();
+      let books = (await getBooks()).filter((b) => !b.deletedAt);
+      const existingTags =
+        args.untagged || args.bookId ? [...new Set(books.flatMap((book) => book.tags))] : undefined;
+      if (args.includeSample && (!allowSample || !args.bookId)) return { error: "SCOPE_DENIED" };
+      if (args.bookId) books = books.filter((book) => book.id === args.bookId);
+      if (args.untagged === true) books = books.filter((book) => !book.tags.length);
 
       // Filter by search keyword
       if (searchTerm) {
@@ -255,7 +256,23 @@ export function createListBooksTool(): ToolDefinition {
         books = books.filter((b) => b.progress >= 1);
       }
 
-      const result = books.slice(offset, end).map((b) => ({
+      const page = books.slice(offset, end);
+      const target = page[0];
+      const sample =
+        args.includeSample === true && target?.fileHash
+          ? await getIndexedBookSample(target.id, target.fileHash).catch(() => null)
+          : undefined;
+      const result = page.map((b) => ({
+        tags: b.tags,
+        groupId: b.groupId,
+        ...(args.bookId || args.untagged
+          ? {
+              subjects: b.meta.subjects,
+              language: b.meta.language,
+              description: b.meta.description?.slice(0, 800),
+            }
+          : {}),
+        ...(args.includeSample ? { sample: sample ?? null } : {}),
         id: b.id,
         title: b.meta.title,
         author: b.meta.author,
@@ -266,6 +283,7 @@ export function createListBooksTool(): ToolDefinition {
         lastOpenedAt: b.lastOpenedAt,
       }));
       return {
+        existingTags,
         total: books.length,
         showing: result.length,
         nextOffset: books.length > end ? end : undefined,
@@ -275,166 +293,10 @@ export function createListBooksTool(): ToolDefinition {
   };
 }
 
-/** Search highlights across all books */
-export function createSearchAllHighlightsTool(): ToolDefinition {
-  return {
-    name: "searchAllHighlights",
-    description:
-      "Get the user's recent highlights and annotations across ALL books. Use this when the user asks about their highlights, marked passages, or important notes without specifying a particular book.",
-    parameters: {
-      reasoning: {
-        type: "string",
-        description: "Brief explanation of why you are calling this tool",
-      },
-      days: {
-        type: "number",
-        description:
-          "Only return highlights from the last N days (e.g. 7=last week, 30=last month)",
-      },
-      offset: offsetParameter,
-      limit: {
-        type: "number",
-        description: "Maximum number of highlights to return (default 20, maximum 100)",
-      },
-    },
-    execute: async (args) => {
-      const { offset, end } = pageBounds(args);
-      const days = args.days as number | undefined;
-      let highlights = await getAllHighlights(end + 1);
-      const books = await getBooks();
-      const bookMap = new Map(books.map((b) => [b.id, b.meta.title]));
-
-      // Filter by time range
-      if (days) {
-        const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-        highlights = highlights.filter((h) => h.createdAt >= cutoff);
-      }
-
-      const nextOffset = highlights.length > end ? end : undefined;
-      highlights = highlights.slice(offset, end);
-
-      return {
-        nextOffset,
-        showing: highlights.length,
-        total:
-          nextOffset || (!highlights.length && offset) ? undefined : offset + highlights.length,
-        highlights: highlights.map((h) => ({
-          text: h.text,
-          note: h.note,
-          bookTitle: bookMap.get(h.bookId) || "Unknown",
-          chapterTitle: h.chapterTitle,
-          color: h.color,
-          createdAt: h.createdAt,
-        })),
-      };
-    },
-  };
-}
-
-/** Search notes across all books */
-export function createSearchAllNotesTool(): ToolDefinition {
-  return {
-    name: "searchAllNotes",
-    description:
-      "Get the user's notes across ALL books. Use this when the user asks about their notes, thoughts, or writings without specifying a particular book.",
-    parameters: {
-      reasoning: {
-        type: "string",
-        description: "Brief explanation of why you are calling this tool",
-      },
-      days: {
-        type: "number",
-        description: "Only return notes from the last N days (e.g. 7=last week, 30=last month)",
-      },
-      bookTitle: {
-        type: "string",
-        description: "Filter notes by book title (fuzzy match)",
-      },
-      offset: offsetParameter,
-      limit: {
-        type: "number",
-        description: "Maximum number of notes to return (default 20, maximum 100)",
-      },
-    },
-    execute: async (args) => {
-      const { offset, end } = pageBounds(args);
-      const days = args.days as number | undefined;
-      const bookTitleSearch = (args.bookTitle as string)?.toLowerCase();
-
-      const books = await getBooks();
-      const bookMap = new Map(books.map((b) => [b.id, b.meta.title]));
-      const bookIds = bookTitleSearch
-        ? books
-            .filter((b) => b.meta.title?.toLowerCase().includes(bookTitleSearch))
-            .map((b) => b.id)
-        : undefined;
-      // Apply both filters before LIMIT. The most recent highlights may have
-      // no notes, or may all belong to unrelated books.
-      const [notes, highlightNotes] = await Promise.all([
-        getAllNotes(end + 1, { bookIds }),
-        getAllHighlights(end + 1, { bookIds, withNotes: true }),
-      ]);
-
-      let allNotes = [
-        ...notes.map((n) => ({
-          type: "note" as const,
-          title: n.title,
-          content: n.content,
-          bookId: n.bookId,
-          chapterTitle: n.chapterTitle,
-          tags: n.tags,
-          createdAt: n.createdAt,
-        })),
-        ...highlightNotes.map((h) => ({
-          type: "highlight_note" as const,
-          title: h.text.slice(0, 50) + (h.text.length > 50 ? "..." : ""),
-          content: h.note || "",
-          bookId: h.bookId,
-          chapterTitle: h.chapterTitle,
-          highlightedText: h.text,
-          createdAt: h.createdAt,
-        })),
-      ];
-
-      if (days) {
-        const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-        allNotes = allNotes.filter((n) => n.createdAt >= cutoff);
-      }
-
-      if (bookTitleSearch) {
-        allNotes = allNotes.filter((n) => {
-          const title = bookMap.get(n.bookId)?.toLowerCase() || "";
-          return title?.includes(bookTitleSearch);
-        });
-      }
-
-      allNotes.sort((a, b) => b.createdAt - a.createdAt);
-      const nextOffset = allNotes.length > end ? end : undefined;
-      allNotes = allNotes.slice(offset, end);
-
-      return {
-        nextOffset,
-        showing: allNotes.length,
-        total: nextOffset || (!allNotes.length && offset) ? undefined : offset + allNotes.length,
-        notes: allNotes.map((n) => ({
-          type: n.type,
-          title: n.title,
-          content: n.content,
-          bookTitle: bookMap.get(n.bookId) || "Unknown",
-          chapterTitle: n.chapterTitle,
-          highlightedText: n.type === "highlight_note" ? n.highlightedText : undefined,
-          tags: n.type === "note" ? n.tags : undefined,
-          createdAt: n.createdAt,
-        })),
-      };
-    },
-  };
-}
-
 /** Get reading statistics across all books */
 export function createReadingStatsTool(): ToolDefinition {
   return {
-    name: "getReadingStats",
+    name: "get_reading_stats",
     description:
       "Get the user's reading statistics, including total books, reading time, and recent activity. Use this when the user asks about their reading habits, statistics, or activity summary.",
     parameters: {
@@ -477,109 +339,6 @@ export function createReadingStatsTool(): ToolDefinition {
           author: b.meta.author,
           progress: Math.round((b.progress || 0) * 100),
         })),
-      };
-    },
-  };
-}
-
-/** Get books info and existing tags for AI classification */
-export function createClassifyBooksTool(): ToolDefinition {
-  return {
-    name: "classifyBooks",
-    description:
-      "Get book metadata and existing tags for classification. The optional heading and text samples come from the index and may be absent or incomplete. Omit bookId for uncategorized books.",
-    parameters: {
-      reasoning: {
-        type: "string",
-        description: "Brief explanation of why you are calling this tool",
-      },
-      bookId: {
-        type: "string",
-        description:
-          "Optional. If provided, return info for this specific book instead of all uncategorized books.",
-      },
-    },
-    execute: async (args) => {
-      const books = await getBooks();
-      const allTags = [...new Set(books.flatMap((b) => b.tags))];
-      const targetBookId = args.bookId as string | undefined;
-
-      /** Extract TOC and content samples from chunks for a given book */
-      const getBookContentInfo = async (bookId: string) => {
-        try {
-          const chunks = await getChunks(bookId);
-          if (chunks.length === 0) return { toc: [], contentSample: "" };
-
-          // Extract TOC
-          const chapters = new Map<number, string>();
-          for (const chunk of chunks) {
-            if (!chapters.has(chunk.chapterIndex)) {
-              chapters.set(chunk.chapterIndex, chunk.chapterTitle);
-            }
-          }
-          const toc = Array.from(chapters.entries())
-            .sort((a, b) => a[0] - b[0])
-            .map(([, title]) => title);
-
-          // Sample first few chunks as content preview (up to ~1500 chars)
-          let contentSample = "";
-          for (const chunk of chunks.slice(0, 5)) {
-            contentSample += `${chunk.content}\n`;
-            if (contentSample.length > 1500) break;
-          }
-          contentSample = contentSample.slice(0, 1500);
-
-          return { toc, contentSample };
-        } catch (err) {
-          console.warn("[AI] Failed to get book content info:", err);
-          return { toc: [], contentSample: "" };
-        }
-      };
-
-      if (targetBookId) {
-        const book = await getBook(targetBookId);
-        if (!book) {
-          return { success: false, error: "Book not found" };
-        }
-        const contentInfo = await getBookContentInfo(book.id);
-        return {
-          existingTags: allTags,
-          book: {
-            id: book.id,
-            title: book.meta.title,
-            author: book.meta.author,
-            description: book.meta.description,
-            subjects: book.meta.subjects,
-            language: book.meta.language,
-            currentTags: book.tags,
-            toc: contentInfo.toc,
-            contentSample: contentInfo.contentSample,
-          },
-          totalBooks: books.length,
-        };
-      }
-
-      const uncategorized = books.filter((b) => b.tags.length === 0);
-      const uncategorizedWithContent = await Promise.all(
-        uncategorized.map(async (b) => {
-          const contentInfo = await getBookContentInfo(b.id);
-          return {
-            id: b.id,
-            title: b.meta.title,
-            author: b.meta.author,
-            description: b.meta.description,
-            subjects: b.meta.subjects,
-            language: b.meta.language,
-            toc: contentInfo.toc,
-            contentSample: contentInfo.contentSample,
-          };
-        }),
-      );
-      return {
-        existingTags: allTags,
-        uncategorizedBooks: uncategorizedWithContent,
-        totalBooks: books.length,
-        uncategorizedCount: uncategorized.length,
       };
     },
   };

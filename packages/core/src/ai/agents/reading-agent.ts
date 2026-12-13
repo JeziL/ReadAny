@@ -4,7 +4,7 @@ import { createReactAgent } from "@langchain/langgraph/prebuilt";
 import i18n from "i18next";
 import { z } from "zod";
 import { tokenCost, fitMessages, inputBudget } from "../runtime/window";
-import type { AIConfig, Book, SemanticContext, Skill } from "../../types";
+import type { AIConfig, Book, Skill } from "../../types";
 import { createChatModel } from "../llm-provider";
 import { ReadingSources } from "../reading-sources";
 import { buildSystemPrompt } from "../system-prompt";
@@ -18,7 +18,6 @@ const TOOL_EXECUTION_LIMIT = 24;
 const DEFAULT_RECURSION_LIMIT = (TOOL_EXECUTION_LIMIT + 2) * 3;
 const REPEATED_TOOL_CALL_LIMIT = 2;
 const TOOL_TIMEOUT_MS_BY_NAME: Record<string, number> = {
-  classifyBooks: 60_000,
   tagBooks: 30_000,
   manageBookTags: 30_000,
   updateBookMetadata: 30_000,
@@ -124,7 +123,6 @@ export interface ReadingAgentOptions {
   aiConfig: AIConfig;
   book: Book | null;
   bookId?: string | null;
-  semanticContext: SemanticContext | null;
   enabledSkills: Skill[];
   isVectorized: boolean;
   deepThinking?: boolean;
@@ -315,7 +313,6 @@ export async function* streamReadingAgent(
     aiConfig,
     book,
     bookId,
-    semanticContext,
     enabledSkills,
     isVectorized,
     deepThinking,
@@ -402,7 +399,6 @@ export async function* streamReadingAgent(
     const systemPrompt = buildSystemPrompt({
       book,
       bookId: effectiveBookId,
-      semanticContext,
       snapshot,
       spoilerFree,
       memorySummary,
@@ -840,7 +836,3 @@ export async function* streamReadingAgent(
     yield { type: "error", error: errorMessage };
   }
 }
-
-// --- Legacy exports for compatibility ---
-
-export { buildSystemPrompt };

@@ -4,7 +4,7 @@ import { BrainIcon, CheckIcon, ChevronDownIcon, OctagonXIcon, XIcon } from "@/co
 import { useThrottledValue } from "@/hooks";
 import { fontSize as fs, fontWeight as fw, radius, useColors, withOpacity } from "@/styles/theme";
 import type { ThemeColors } from "@/styles/theme";
-import { getBookSearchLabel, getChapterReadLabel } from "@readany/core/ai/tool-call-state";
+import { getBookSearchLabel, getChapterReadLabel, getToolLabel } from "@readany/core/ai/tool-call-state";
 import type {
   AbortedPart,
   CitationPart,
@@ -136,42 +136,6 @@ function ReasoningPartView({ part }: { part: ReasoningPart }) {
   );
 }
 
-const TOOL_LABEL_KEYS: Record<string, string> = {
-  tagBooks: "toolLabels.tagBooks",
-  listBookGroups: "toolLabels.manageBookGroups",
-  manageBookGroups: "toolLabels.manageBookGroups",
-  manageBookTags: "toolLabels.manageBookTags",
-  updateBookMetadata: "toolLabels.updateBookMetadata",
-  get_toc: "toolLabels.ragToc",
-  search_book: "toolLabels.ragSearch",
-  read_chapter: "toolLabels.fallbackChapterContext",
-  read_passage: "toolLabels.getSurroundingContext",
-  ragSearch: "toolLabels.ragSearch",
-  ragToc: "toolLabels.ragToc",
-  ragContext: "toolLabels.ragContext",
-  summarize: "toolLabels.summarize",
-  extractEntities: "toolLabels.extractEntities",
-  analyzeArguments: "toolLabels.analyzeArguments",
-  findQuotes: "toolLabels.findQuotes",
-  getAnnotations: "toolLabels.getAnnotations",
-  addCitation: "toolLabels.addCitation",
-  compareSections: "toolLabels.compareSections",
-  getCurrentChapter: "toolLabels.getCurrentChapter",
-  getSelection: "toolLabels.getSelection",
-  getReadingProgress: "toolLabels.getReadingProgress",
-  getRecentHighlights: "toolLabels.getRecentHighlights",
-  getSurroundingContext: "toolLabels.getSurroundingContext",
-  listBooks: "toolLabels.listBooks",
-  searchAllHighlights: "toolLabels.searchAllHighlights",
-  searchAllNotes: "toolLabels.searchAllNotes",
-  getReadingStats: "toolLabels.getReadingStats",
-  getSkills: "toolLabels.getSkills",
-  mindmap: "toolLabels.mindmap",
-  fallbackToc: "toolLabels.fallbackToc",
-  fallbackSearch: "toolLabels.fallbackSearch",
-  fallbackChapterContext: "toolLabels.fallbackChapterContext",
-};
-
 function ToolCallPartView({ part }: { part: ToolCallPart }) {
   const hasError = part.status === "error" || Boolean(part.error);
 
@@ -205,10 +169,9 @@ function ToolCallPartView({ part }: { part: ToolCallPart }) {
     ? t(search.key, search.values)
     : chapter
       ? t(chapter.key, { title: chapter.title })
-      : TOOL_LABEL_KEYS[part.name]
-        ? t(TOOL_LABEL_KEYS[part.name])
-        : part.name;
-  const queryText = part.args.query ? String(part.args.query) : "";
+      : t(getToolLabel(part.name), { defaultValue: part.name });
+  const args = part.args ?? {};
+  const queryText = args.query ? String(args.query) : "";
   const errorMessage =
     part.error ||
     (part.result && typeof part.result === "object"
@@ -240,11 +203,11 @@ function ToolCallPartView({ part }: { part: ToolCallPart }) {
       </TouchableOpacity>
       {isOpen && (
         <View style={s.body}>
-          {Object.keys(part.args).length > 0 && (
+          {Object.keys(args).length > 0 && (
             <View style={s.section}>
               <Text style={s.sectionTitle}>{t("common.params", "参数")}</Text>
               <View style={s.codeBlock}>
-                {Object.entries(part.args).map(([key, value]) => (
+                {Object.entries(args).map(([key, value]) => (
                   <Text key={key} style={s.codeText}>
                     <Text style={s.codeKey}>{key}: </Text>
                     {typeof value === "string" && value.length > 80

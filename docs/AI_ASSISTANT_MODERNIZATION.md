@@ -1,6 +1,16 @@
 # ReadAny AI Assistant 现代化重构计划
 
-**状态**　首批已测试，P3、P4 后续实现已接入开发分支，待发布验收　·　**基线**　`main@0ae7b6b2`　·　**分支**　`codex/ai-assistant-modernization`　·　2026-12-13
+**状态**　P5 代码清理和 Android 预览包回退演练已完成，待跨端与真实模型验收　·　**基线**　`main@0ae7b6b2`　·　**分支**　`codex/ai-assistant-modernization`　·　2026-12-13
+
+### P5 开发与回退说明
+
+- **唯一请求入口**　两端从 [useStreamingChat](../packages/core/src/hooks/use-streaming-chat.ts) 进入 [StreamingChat](../packages/core/src/ai/streaming.ts)。[Agent](../packages/core/src/ai/agents/reading-agent.ts) 使用发送时的阅读快照构建[系统提示](../packages/core/src/ai/system-prompt.ts)，按应用能力和授权取用[工具注册表](../packages/core/src/ai/tools/index.ts)。注册表不接收用户问题。端点的工具开关与移除书籍上下文仍然有效，均不会切换运行时。
+- **书内**　固定使用 `get_toc`、`read_chapter`、`read_passage`、`search_book` 读取授权范围。索引仅增强检索。模型传给目录的章节标签支持中文数字和阿拉伯数字，重名时返回多个候选。章节匹配仅作用于授权目录与工具参数。保留非 EPUB 的格式提取适配器。普通模式还可查本书 `get_annotations`，防剧透时禁用批注。
+- **全局**　`search_library` 分页返回书目，可用 `untagged` 筛选未打标签的书。取样需明确指定单本书的 `bookId` 和 `includeSample`，只返回文件哈希匹配的索引摘录，最多 1500 字符，缺失时只用元数据。全局 `get_annotations` 按 `type` 查询笔记或高亮，`get_reading_stats` 查询阅读统计。书内和全局均保留技能与思维导图，书库写入必须经过全局确认入口。
+- **历史兼容**　已删除旧的上下文分类接口、两套阅读工具、分析和引用登记工具、独立章节解析器、桌面代理与重复导出。旧名称只在[显示层](../packages/core/src/ai/tool-call-state.ts)、[消息转换](../packages/core/src/utils/chat-utils.ts)与测试样本中解释。无需迁移或重写存量消息和索引。回放工具卡片不触发执行，旧参数与原始结果不随下一轮重新发出。
+- **回归**　2026-12-13 Core 676 项、CLI 128 项、Expo 21 项通过，已移除仅面向废弃实现的测试。Core 和 Expo 类型检查、桌面生产构建、Android ARM64 Preview 构建通过。重点见[不同问法和索引状态](../packages/core/src/ai/__tests__/reading-agent-tools.test.ts)、[权限及旧名称](../packages/core/src/ai/__tests__/tools.test.ts)、[存量历史](../packages/core/src/ai/__tests__/runtime.test.ts)与[旧引用](../packages/core/src/utils/chat-utils.test.ts)。
+- **Android 回退演练**　在 Android 14 ARM64 模拟器上使用同包名、同签名、同版本号 1.3.7 的 Preview 包。用 P3/P4（`26a7cd91`）导入 125 章样书，生成书库会话。覆盖安装 P5 后，从历史打开同一对话并追问。模拟端点确认实际请求从 `listBooks` 切换到 `search_library`，并在书内收到第 1 章原文。点击引用可回到原文。覆盖回退到 P3/P4，再次升级到 P5，两次都能重开书内会话并跳转。旧版对未知工具会显示原名。全程未卸载或清库。模拟端点固定了工具选择，不能验证模型的自主决策。
+- **发布边界**　未完成长期稳定性观察、iOS 和桌面回退演练及第 8 节真实模型评测。发布回退需使用同签名并满足目标平台安装规则的稳定构建。Android 正式渠道如需更高版本号，应以稳定代码重新打包。
 
 ### 第二批实施记录
 
@@ -15,7 +25,7 @@
 
 **本地验证**　2026-12-13 核心 701 项、CLI 128 项、Expo 21 项测试通过，核心与 Expo 类型检查、移动阅读器构建和桌面生产构建通过。[Expo 端点回归](../packages/app-expo/src/lib/ai/resolve-active-ai-config.test.ts)覆盖密钥缺失、加载期间切换模型和端点地址变更。模拟模型验证调用协议与数据范围。
 
-**发布前仍需验证**　用同一 EPUB 和带扫描页的 PDF 在桌面、Android 和 iOS 复测实际跳转、后台恢复和旧会话同步。按第 8 节验证真实模型的自主选择、回答质量和成本。当前窗口不足时明确提示缺失，仍需跨轮续读与长文分段综合。接下来还要验证底层提取中断、索引写入中途失败时的恢复、跨进程重复写入保护，以及分平台新旧入口的回退演练。端点工具开关仅控制工具能力。P5 等待稳定性观察和回退验收。
+**发布前仍需验证**　用同一 EPUB 和带扫描页的 PDF 在桌面、Android 和 iOS 复测实际跳转、后台恢复和旧会话同步。按第 8 节验证真实模型的自主选择、回答质量和成本。当前窗口不足时明确提示缺失，仍需跨轮续读与长文分段综合。接下来还要验证底层提取中断、索引写入中途失败时的恢复、跨进程重复写入保护。其余平台的回退和稳定性验收见上方 P5 记录。
 
 ### 首批实施记录
 
@@ -50,7 +60,7 @@
 | 批注、书库、全局笔记和高亮 | 书内批注仅有首批 20 条，全局先取最近一批再按书名筛选 | 提供 `nextOffset` 续页。书内批注支持关键词查询。全局笔记按书名匹配书籍 ID，在数据库限制行数前筛选书籍和带笔记的高亮 |
 | 技能、思维导图和书库工具 | 书内缺少自定义技能，查询技能时重读配置。接口要求与执行无关的 `reasoning`，可选字段为 `null` 时也可能被拒绝 | 两种入口共用本轮已启用技能，避免自定义工具覆盖原生工具。调用说明可省略，所有可选参数统一接受空值。业务必填参数仍校验 |
 | 分组与写入 | 无确认入口时无法获取分组列表 | 提供只读 `listBookGroups`，忽略模型传入的操作。标签、分组和元数据变更仍需全局会话逐次确认 |
-| 分类 | 描述未交代样本来源 | 明示 `classifyBooks` 的标题和正文样本取自索引，可能为空或不完整，不能用于证明整书覆盖 |
+| 分类 | 描述未交代样本来源 | P5 已将取样合入 `search_library`，仅对指定版本提供短摘录，不能用于证明整书覆盖 |
 
 Android 14 WebView 使用同一本 125 章样书复测。第 11 章“白鹭”之后的边界只返回 11 个标题，第 1 章能读到“白鹭从湖面飞过。”，第 11 章正文和引用止于“白鹭”。直接请求第 125 章被拒绝。[内容层回归测试](../packages/core/src/book-content/foliate.test.ts)另覆盖同一 XHTML 内的后续标题和可见文字校验失败。
 
@@ -72,7 +82,9 @@ Android 14 WebView 使用同一本 125 章样书复测。第 11 章“白鹭”�
 
 本计划吸收[《源码实现分析》讨论](chatgpt-conversation://6b1cea03-8ec4-83e8-abdb-0322652a71f8)中的职责划分。**模型理解问题、消解指代、决定是否取证、选择和组合工具、综合回答。应用提供可信阅读状态、原文与来源，执行权限、范围、预算和数据校验。** 首个可交付版本贯通桌面与 Expo 的 EPUB 只读问答。最终覆盖书内和全局会话、其他格式、检索、引用、记忆、Skills、书库操作、模型适配和两端交互。翻译、朗读、CLI/MCP 保持现有外部行为，不随助手迁移重写。
 
-## 2. 现状与故障边界
+## 2. 重构前基线与故障边界
+
+本节的代码行为和工具名对应 `main@0ae7b6b2`。已删除的实现可用 `git show 0ae7b6b2:packages/core/src/ai/agents/reading-agent.ts` 等命令查阅。
 
 桌面 `ChatPanel` / `ChatPage` 和 Expo `BookChatScreen` / `ChatScreen` 共用 [useStreamingChat](../packages/core/src/hooks/use-streaming-chat.ts)。请求依次经过 [StreamingChat](../packages/core/src/ai/streaming.ts)、[streamReadingAgent](../packages/core/src/ai/agents/reading-agent.ts) 和 LangGraph。返回事件经同一 Hook 组成消息部件并持久化。优先在这条共享链路改造，两端只实现取数与交互差异。
 
@@ -88,16 +100,16 @@ Android 14 WebView 使用同一本 125 章样书复测。第 11 章“白鹭”�
 | 总结当前章节，并和第三章比较 | `specific_chapter_request` | 两个目标只保留一种分类，当前章入口丢失 |
 | 分析这本书中标签的含义 | `library_request` | “标签”触发书库分支，书内工具被排除 |
 
-在 [reading-agent.ts](../packages/core/src/ai/agents/reading-agent.ts) 中，`CHAPTER_REFERENCE_RE` 在当前章判断之前命中“这一章”，即使只删掉这个字面量，数字分支仍能匹配“一章”。随后白名单过滤、工具排序和提示要求优先解析章节。[解析器](../packages/core/src/ai/chapter-reference-resolver.ts)提取数字前又排除“这一章”，且没有阅读位置。未向量化时，提示还建议使用该分支未开放的 `fallbackSearch`。开启向量化后同样会过滤掉当前章工具。
+在基线的 `reading-agent.ts` 中，`CHAPTER_REFERENCE_RE` 在当前章判断之前命中“这一章”，即使只删掉这个字面量，数字分支仍能匹配“一章”。随后白名单过滤、工具排序和提示要求优先解析章节。`解析器`提取数字前又排除“这一章”，且没有阅读位置。未向量化时，提示还建议使用该分支未开放的 `fallbackSearch`。开启向量化后同样会过滤掉当前章工具。
 
 ### 2.2 其他影响体验的独立问题
 
 | 环节 | 基线证据与风险 | 设计要求 |
 | --- | --- | --- |
-| 发送时的上下文 | [桌面](../packages/app/src/components/chat/ChatPanel.tsx)和 [Expo](../packages/app-expo/src/screens/BookChatScreen.tsx) 书内入口只给 Hook 传书和 ID。Agent 用全局快照判断有无选区，[上下文工具](../packages/core/src/ai/tools/context-tools.ts)执行时再读单例。`getCurrentChapter` 只返回元数据与进度 | 发送即绑定，提示和工具共用同一份快照，明确正文范围 |
+| 发送时的上下文 | [桌面](../packages/app/src/components/chat/ChatPanel.tsx)和 [Expo](../packages/app-expo/src/screens/BookChatScreen.tsx) 书内入口只给 Hook 传书和 ID。Agent 用全局快照判断有无选区，`上下文工具`执行时再读单例。`getCurrentChapter` 只返回元数据与进度 | 发送即绑定，提示和工具共用同一份快照，明确正文范围 |
 | 章节身份 | [桌面阅读器](../packages/app/src/components/reader/FoliateViewer.tsx)和 [Expo 阅读器](../packages/app-expo/src/screens/ReaderScreen.tsx)报送 section 序号。桌面提取按[目录分组](../packages/core/src/rag/chapter-structure.ts)，[移动模板](../packages/app-expo/assets/reader/reader.template.html)按 section 输出。Expo 选区章节序号还写死为 0 | 分离物理资源、逻辑章节、阅读位置和展示序号 |
-| 目录失败 | [未索引工具](../packages/core/src/ai/tools/fallback-content-tools.ts)共用 [getFallbackChaptersForBook](../packages/core/src/ai/fallback-source-resolver.ts) 和 [getChapters](../packages/core/src/ai/fallback-content-service.ts)。缓存未命中时[桌面提取器](../packages/app/src/lib/rag/book-extractor.ts)遍历全书，服务超时 45 秒。Expo 在 [LibraryScreen](../packages/app-expo/src/screens/LibraryScreen.tsx) 注册和注销提供方 | 目录独立读取，单章失败不拖垮目录，服务脱离页面生命周期 |
-| 正文完整性 | [工具注册](../packages/core/src/ai/tools/index.ts)按 `isVectorized` 分两套。[ragContext](../packages/core/src/ai/tools/rag-tools.ts)从章首取若干块，fallback 有预算截断却无续读游标。[summarize](../packages/core/src/ai/tools/analysis-tools.ts)返回截取的材料并要求停止取数 | 统一按范围读取，来源可追溯，向量索引只增强搜索 |
+| 目录失败 | `未索引工具`共用 `getFallbackChaptersForBook` 和 [getChapters](../packages/core/src/ai/fallback-content-service.ts)。缓存未命中时[桌面提取器](../packages/app/src/lib/rag/book-extractor.ts)遍历全书，服务超时 45 秒。Expo 在 [LibraryScreen](../packages/app-expo/src/screens/LibraryScreen.tsx) 注册和注销提供方 | 目录独立读取，单章失败不拖垮目录，服务脱离页面生命周期 |
+| 正文完整性 | [工具注册](../packages/core/src/ai/tools/index.ts)按 `isVectorized` 分两套。`ragContext`从章首取若干块，fallback 有预算截断却无续读游标。`summarize`返回截取的材料并要求停止取数 | 统一按范围读取，来源可追溯，向量索引只增强搜索 |
 | 提示与历史 | [processMessages](../packages/core/src/ai/message-pipeline.ts)构造的系统提示未被 StreamingChat 使用，Agent 又构造一次。[system-prompt.ts](../packages/core/src/ai/system-prompt.ts)要求强制取数、指定步骤和独立注册引用。Hook 将附文每条裁到 300 字拼进问题 | 上下文只组装一次，保留问题和附文边界，避免重复占用窗口 |
 | 并行与持久化 | StreamingChat 和 [tool-call-state](../packages/core/src/ai/tool-call-state.ts)按名称倒查结果，同名调用可错配。[消息表](../packages/core/src/db/message-queries.ts)序列化 tool_calls、citations 和 parts_order | 先贯通调用 ID，再开放并行。原文结果与持久化摘要分开 |
 
@@ -226,7 +238,7 @@ Expo 在 [App.tsx](../packages/app-expo/src/App.tsx) 管理按需启动的提取
 
 ## 7. 交付顺序与退出条件
 
-每行可拆为独立 PR。先为共享入口增加临时运行时开关，新链路从第一天就没有语义路由。旧链路仅供迁移对照与版本回退，不在一次请求中混用，也不双发真实用户内容。
+下表保留原计划与发布门槛。开发分支直接使用统一入口，P5 后通过版本回退。各阶段实际验证范围见文首。
 
 | 阶段 | 工作包与依赖 | 合入前必须证明 |
 | --- | --- | --- |

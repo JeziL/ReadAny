@@ -1,14 +1,11 @@
 import type { Book, ReadingContext, Skill } from "../../types";
 import { ReadingSources } from "../reading-sources";
-import { createGetAnnotationsTool } from "./annotation-tools";
+import { createGetAnnotationsTool, createLibraryAnnotationsTool } from "./annotation-tools";
 import {
-  createClassifyBooksTool,
-  createListBooksTool,
+  createSearchLibraryTool,
   createManageBookGroupsTool,
   createManageBookTagsTool,
   createReadingStatsTool,
-  createSearchAllHighlightsTool,
-  createSearchAllNotesTool,
   createTagBooksTool,
   createUpdateBookMetadataTool,
 } from "./library-tools";
@@ -18,9 +15,7 @@ import { createReadingTools } from "./reading-tools";
 import { createGetSkillsTool } from "./skill-tools";
 import type { ToolDefinition } from "./tool-types";
 
-// Re-export types and key functions for external consumers
 export type { ToolDefinition, ToolParameter } from "./tool-types";
-export { getContextTools } from "./context-tools";
 
 /** Get general (non-book-specific) tools */
 function getGeneralTools(options: ToolOptions): ToolDefinition[] {
@@ -66,13 +61,11 @@ function getGeneralTools(options: ToolOptions): ToolDefinition[] {
   }
 
   const readOnly = [
-    createListBooksTool(),
-    createSearchAllHighlightsTool(),
-    createSearchAllNotesTool(),
+    createSearchLibraryTool(!options.spoilerFree),
+    ...(options.spoilerFree ? [] : [createLibraryAnnotationsTool()]),
     createReadingStatsTool(),
     createGetSkillsTool(options.enabledSkills),
     createMindmapTool(),
-    createClassifyBooksTool(),
   ];
   if (!options.confirmChange) {
     const groups = () => createManageBookGroupsTool(new LibraryPlan());

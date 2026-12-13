@@ -2,6 +2,44 @@ import { describe, expect, it } from "vitest";
 import { convertToMessageV2 } from "./chat-utils";
 
 describe("convertToMessageV2", () => {
+  it("replays sparse legacy calls and serialized citation numbers without rewriting the record", () => {
+    const citation = {
+      type: "citation",
+      bookId: "b",
+      cfi: "cfi",
+      chapterTitle: "same",
+      chapterIndex: 1,
+      text: "quote",
+    };
+    const message = {
+      id: "old",
+      role: "assistant",
+      content: "source [3]",
+      citations: [citation],
+      toolCalls: [
+        {
+          id: "other",
+          name: "addCitation",
+          result: JSON.stringify({ ...citation, bookId: "a", citationIndex: 1 }),
+        },
+        {
+          id: "source",
+          name: "addCitation",
+          result: JSON.stringify({ ...citation, citationIndex: 3 }),
+        },
+      ],
+    };
+    const saved = JSON.stringify(message);
+    const [restored] = convertToMessageV2([message]);
+    expect(restored.parts).toMatchObject([
+      { name: "addCitation", args: {} },
+      { name: "addCitation", args: {} },
+      { type: "citation", citationIndex: 3 },
+      { type: "text", text: "source [3]" },
+    ]);
+    expect(JSON.stringify(message)).toBe(saved);
+  });
+
   it("preserves failed tool calls when reconstructing ordered parts", () => {
     const [message] = convertToMessageV2([
       {

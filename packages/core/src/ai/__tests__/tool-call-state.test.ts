@@ -4,10 +4,21 @@ import {
   applyToolResultToParts,
   getBookSearchLabel,
   getChapterReadLabel,
+  getToolLabel,
   markRunningToolCallPartsAsError,
 } from "../tool-call-state";
 
 describe("tool call state helpers", () => {
+  it.each([
+    ["ragToc", "get_toc"],
+    ["ragSearch", "search_book"],
+    ["fallbackChapterContext", "read_chapter"],
+    ["listBooks", "search_library"],
+    ["getAnnotations", "get_annotations"],
+  ])("keeps the display label of historical %s", (saved, current) => {
+    expect(getToolLabel(saved)).toBe(getToolLabel(current));
+  });
+
   it("labels a scoped page as read portion only", () => {
     const part = createToolCallPart("read_chapter", { chapterId: "current" });
     applyToolResultToParts([part], part.name, {

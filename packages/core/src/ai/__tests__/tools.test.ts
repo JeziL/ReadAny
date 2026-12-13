@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---- Mocks ----
 vi.mock("../../db/database", () => ({
   getBooks: vi.fn(),
   getBook: vi.fn(),
-  getChunks: vi.fn(),
+  getIndexedBookSample: vi.fn(),
   getHighlights: vi.fn(),
   getNotes: vi.fn(),
   getAllHighlights: vi.fn(),
@@ -35,10 +35,6 @@ vi.mock("../../stores/persist", () => ({
   loadFromFS: vi.fn(),
 }));
 
-vi.mock("../tools/context-tools", () => ({
-  getContextTools: vi.fn(() => []),
-}));
-
 vi.mock("../skills/builtin-skills", () => ({
   getBuiltinSkills: vi.fn(() => []),
 }));
@@ -48,8 +44,8 @@ import {
   getAllHighlights,
   getAllNotes,
   getBook,
+  getIndexedBookSample,
   getBooks,
-  getChunks,
   getGroups,
   getHighlights,
   getNotes,
@@ -59,53 +55,14 @@ import {
   updateGroup,
 } from "../../db/database";
 import { emitLibraryChanged } from "../../events/library-events";
-import { search } from "../../rag/search";
 import { loadFromFS } from "../../stores/persist";
-import { setFallbackContentProvider } from "../fallback-content-service";
+import { createGetAnnotationsTool } from "../tools/annotation-tools";
 import { getAvailableTools } from "../tools";
-import {
-  createAnalyzeArgumentsTool,
-  createCompareSectionsTool,
-  createExtractEntitiesTool,
-  createFindQuotesTool,
-  createSummarizeTool,
-} from "../tools/analysis-tools";
-import { createAddCitationTool, createGetAnnotationsTool } from "../tools/annotation-tools";
-import {
-  createFallbackResolveChapterReferenceTool,
-  createFallbackSearchTool,
-  createFallbackTocTool,
-} from "../tools/fallback-content-tools";
-import {
-  createRagContextTool,
-  createRagSearchTool,
-  createRagTocTool,
-  createResolveChapterReferenceTool,
-} from "../tools/rag-tools";
-
-afterEach(() => {
-  setFallbackContentProvider(null);
-});
-
 // ---- Helpers ----
 function findTool(tools: ReturnType<typeof getAvailableTools>, name: string) {
   const tool = tools.find((t) => t.name === name);
   if (!tool) throw new Error(`Tool not found: ${name}`);
   return tool;
-}
-
-function makeChunk(overrides: Record<string, unknown> = {}) {
-  return {
-    id: "chunk-1",
-    bookId: "book-1",
-    chapterIndex: 0,
-    chapterTitle: "Chapter 1",
-    content: "Some chunk content for testing purposes.",
-    startCfi: "/4/2[chap01]",
-    endCfi: "/4/2[chap01end]",
-    segmentCfis: [],
-    ...overrides,
-  };
 }
 
 function makeBook(overrides: Record<string, unknown> = {}) {
@@ -134,25 +91,74 @@ function makeBook(overrides: Record<string, unknown> = {}) {
 describe("getAvailableTools", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    setFallbackContentProvider(null);
   });
 
   it("should return general tools when no bookId", () => {
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
     const names = tools.map((t) => t.name);
-    expect(names).toContain("listBooks");
-    expect(names).toContain("searchAllHighlights");
-    expect(names).toContain("searchAllNotes");
-    expect(names).toContain("getReadingStats");
+    expect(names).toContain("search_library");
+    expect(names).toContain("get_annotations");
+    expect(names).toContain("get_reading_stats");
     expect(names).toContain("getSkills");
     expect(names).toContain("mindmap");
-    expect(names).toContain("classifyBooks");
     for (const name of ["tagBooks", "manageBookTags", "updateBookMetadata", "manageBookGroups"]) {
       expect(names).not.toContain(name);
     }
     // Should NOT have book-specific tools
     expect(names).not.toContain("ragSearch");
-    expect(names).not.toContain("getAnnotations");
+    expect(names).not.toContain("read_chapter");
+  });
+
+  it("never registers retired readers or write aliases, including when a skill reuses an old name", () => {
+    const retired = [
+      "ragSearch",
+      "fallbackSearch",
+      "ragToc",
+      "fallbackToc",
+      "resolveChapterReference",
+      "ragContext",
+      "fallbackChapterContext",
+      "addCitation",
+      "getCurrentChapter",
+      "getSelection",
+      "getRecentHighlights",
+      "getReadingProgress",
+      "getSurroundingContext",
+      "summarize",
+      "compareSections",
+      "extractEntities",
+      "analyzeArguments",
+      "findQuotes",
+      "getAnnotations",
+      "classifyBooks",
+      "searchAllHighlights",
+      "searchAllNotes",
+      "listBooks",
+      "getReadingStats",
+    ];
+    for (const bookId of [null, "a"])
+      for (const spoilerFree of [true, false]) {
+        const names = getAvailableTools({
+          bookId,
+          spoilerFree,
+          isVectorized: true,
+          enabledSkills: retired.map((id) => ({
+            id,
+            name: id,
+            enabled: true,
+            prompt: "template",
+            parameters: [],
+            builtIn: false,
+            description: "",
+            createdAt: 0,
+            updatedAt: 0,
+          })),
+          confirmChange: async () => true,
+        }).map((tool) => tool.name);
+        expect(new Set(names).size).toBe(names.length);
+        expect(names.filter((name) => retired.includes(name))).toEqual([]);
+        expect(names.includes("tagBooks")).toBe(!bookId);
+      }
   });
 
   it("offers scoped search without full chapters or annotations under spoiler protection", () => {
@@ -190,7 +196,7 @@ describe("getAvailableTools", () => {
       );
     expect(names(true)).toEqual(names(false));
     expect(names(true)).toContain("read_chapter");
-    expect(names(true)).toContain("getAnnotations");
+    expect(names(true)).toContain("get_annotations");
     expect(names(true)).not.toContain("updateBookMetadata");
   });
 
@@ -262,7 +268,7 @@ describe("getAvailableTools", () => {
       enabledSkills: [
         skill,
         skill,
-        { ...skill, id: "getAnnotations" },
+        { ...skill, id: "get_annotations" },
         { ...skill, id: "tagBooks" },
         { ...skill, id: "search_book" },
         { ...skill, id: "disabled", enabled: false },
@@ -273,16 +279,55 @@ describe("getAvailableTools", () => {
       "error",
     );
     expect(bookTools.filter((t) => t.name === "search_book")).toHaveLength(1);
-    expect(bookTools.some((t) => ["getAnnotations", "tagBooks", "disabled"].includes(t.name))).toBe(
-      false,
-    );
+    expect(
+      bookTools.some((t) => ["get_annotations", "tagBooks", "disabled"].includes(t.name)),
+    ).toBe(false);
   });
 });
 
 // ============================================
-// listBooks tool
+// search_library tool
 // ============================================
-describe("listBooks tool", () => {
+describe("search_library tool", () => {
+  it("pages untagged metadata without loading every book, and only samples a specified edition", async () => {
+    vi.mocked(getBooks).mockResolvedValue([
+      makeBook({ id: "a", fileHash: "v1" }),
+      makeBook({ id: "b", tags: ["fiction"] }),
+      makeBook({ id: "deleted", deletedAt: 1 }),
+    ] as any);
+    const tool = findTool(
+      getAvailableTools({ isVectorized: false, enabledSkills: [] }),
+      "search_library",
+    );
+    expect(await tool.execute({ untagged: true })).toMatchObject({
+      total: 1,
+      books: [{ id: "a" }],
+      existingTags: ["fiction"],
+    });
+    expect(await tool.execute({ includeSample: true })).toHaveProperty("error");
+    expect(await tool.execute({ bookId: "deleted", includeSample: true })).toMatchObject({
+      total: 0,
+    });
+    expect(getIndexedBookSample).not.toHaveBeenCalled();
+    vi.mocked(getIndexedBookSample).mockResolvedValueOnce(null);
+    expect(await tool.execute({ bookId: "a", includeSample: true })).toMatchObject({
+      books: [{ sample: null }],
+    });
+    expect(getIndexedBookSample).toHaveBeenCalledExactlyOnceWith("a", "v1");
+  });
+
+  it("does not offer global annotations or index samples under spoiler protection", async () => {
+    const tools = getAvailableTools({ isVectorized: false, enabledSkills: [], spoilerFree: true });
+    expect(tools.map((t) => t.name)).not.toContain("get_annotations");
+    const tool = findTool(tools, "search_library");
+    expect(tool.parameters).not.toHaveProperty("includeSample");
+    vi.mocked(getBooks).mockResolvedValue([]);
+    expect(await tool.execute({ bookId: "a", includeSample: true })).toHaveProperty(
+      "error",
+      "SCOPE_DENIED",
+    );
+  });
+
   beforeEach(() => vi.clearAllMocks());
 
   it("should return all books", async () => {
@@ -292,7 +337,7 @@ describe("listBooks tool", () => {
     ] as any);
 
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "listBooks");
+    const tool = findTool(tools, "search_library");
     const result = (await tool.execute({ reasoning: "test" })) as any;
 
     expect(result.total).toBe(2);
@@ -307,7 +352,7 @@ describe("listBooks tool", () => {
     ] as any);
 
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "listBooks");
+    const tool = findTool(tools, "search_library");
     const result = (await tool.execute({ reasoning: "test", search: "python" })) as any;
 
     expect(result.total).toBe(1);
@@ -322,7 +367,7 @@ describe("listBooks tool", () => {
     ] as any);
 
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "listBooks");
+    const tool = findTool(tools, "search_library");
 
     const unread = (await tool.execute({ reasoning: "test", status: "unread" })) as any;
     expect(unread.total).toBe(1);
@@ -341,7 +386,7 @@ describe("listBooks tool", () => {
     vi.mocked(getBooks).mockResolvedValue(books as any);
 
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "listBooks");
+    const tool = findTool(tools, "search_library");
     const result = (await tool.execute({ reasoning: "test", limit: 5 })) as any;
 
     expect(result.showing).toBe(5);
@@ -355,566 +400,9 @@ describe("listBooks tool", () => {
 });
 
 // ============================================
-// ragToc tool
+// get_annotations tool
 // ============================================
-describe("ragToc tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should extract unique chapters from chunks with compact paging metadata", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, chapterTitle: "Intro" }),
-      makeChunk({ chapterIndex: 0, chapterTitle: "Intro" }),
-      makeChunk({ chapterIndex: 1, chapterTitle: "Chapter 1" }),
-      makeChunk({ chapterIndex: 2, chapterTitle: "Chapter 2" }),
-    ] as any);
-
-    const tool = createRagTocTool("book-1");
-    const result = (await tool.execute({})) as any;
-
-    expect(result.totalChapters).toBe(3);
-    expect(result.returned).toBe(3);
-    expect(result.hasMore).toBe(false);
-    expect(result.source).toBe("vector-index");
-    expect(result.debug).toMatchObject({
-      vectorChapterCount: 3,
-      genericSectionCount: 0,
-      preferOriginalToc: false,
-      fallback: { attempted: false },
-    });
-    expect(result.chapters).toEqual([
-      { index: 0, number: 1, title: "Intro" },
-      { index: 1, number: 2, title: "Chapter 1" },
-      { index: 2, number: 3, title: "Chapter 2" },
-    ]);
-  });
-
-  it("should limit chapter list by default", async () => {
-    vi.mocked(getChunks).mockResolvedValue(
-      Array.from({ length: 30 }, (_, i) =>
-        makeChunk({ chapterIndex: i, chapterTitle: `Chapter ${i + 1}` }),
-      ) as any,
-    );
-
-    const tool = createRagTocTool("book-1");
-    const result = (await tool.execute({})) as any;
-
-    expect(result.totalChapters).toBe(30);
-    expect(result.returned).toBe(20);
-    expect(result.hasMore).toBe(true);
-    expect(result.nextOffset).toBe(20);
-    expect(result.source).toBe("vector-index");
-  });
-
-  it("rebuilds the TOC from the original book when indexed chunks only have generic section titles", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 1, chapterTitle: "Section 2" }),
-      makeChunk({ chapterIndex: 2, chapterTitle: "Section 3" }),
-    ] as any);
-    vi.mocked(getBook).mockResolvedValue(makeBook({ isVectorized: true }) as any);
-    setFallbackContentProvider({
-      async getChapters() {
-        return [
-          { index: 0, title: "第1章 整洁代码", content: "chapter one" },
-          { index: 1, title: "第2章 有意义的命名", content: "chapter two" },
-        ];
-      },
-    });
-
-    const tool = createRagTocTool("book-1");
-    const result = (await tool.execute({})) as any;
-
-    expect(result.source).toBe("original-file");
-    expect(result.returned).toBe(2);
-    expect(result.debug).toMatchObject({
-      vectorChapterCount: 2,
-      genericSectionCount: 2,
-      preferOriginalToc: true,
-      fallback: {
-        attempted: true,
-        chapterCount: 2,
-        sampleTitles: ["第1章 整洁代码", "第2章 有意义的命名"],
-      },
-    });
-    expect(result.chapters).toEqual([
-      { index: 0, number: 1, title: "第1章 整洁代码" },
-      { index: 1, number: 2, title: "第2章 有意义的命名" },
-    ]);
-  });
-
-  it("returns visible diagnostics when generic section fallback fails", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 1, chapterTitle: "Section 2" }),
-      makeChunk({ chapterIndex: 2, chapterTitle: "Section 3" }),
-    ] as any);
-    vi.mocked(getBook).mockResolvedValue(makeBook({ isVectorized: true }) as any);
-    setFallbackContentProvider({
-      async getChapters() {
-        throw new Error("Original file is unavailable");
-      },
-    });
-
-    const tool = createRagTocTool("book-1");
-    const result = (await tool.execute({})) as any;
-
-    expect(result.source).toBe("vector-index");
-    expect(result.warning).toContain("rebuilding the TOC from the original book failed");
-    expect(result.debug).toMatchObject({
-      vectorChapterCount: 2,
-      genericSectionCount: 2,
-      preferOriginalToc: true,
-      fallback: {
-        attempted: true,
-        error: "Original file is unavailable",
-      },
-    });
-  });
-});
-
-// ============================================
-// resolveChapterReference tool
-// ============================================
-describe("resolveChapterReference tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should resolve human chapter numbers from chapter text previews", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({
-        chapterIndex: 241,
-        chapterTitle: "Section 242",
-        content: "第242章 你说，我去做\n\n正文",
-      }),
-      makeChunk({
-        chapterIndex: 244,
-        chapterTitle: "Section 245",
-        content: "第245章 交锋\n\n正文",
-      }),
-    ] as any);
-
-    const tool = createResolveChapterReferenceTool("book-1");
-    const result = (await tool.execute({ query: "245章讲了什么" })) as any;
-
-    expect(result.matched).toBe(true);
-    expect(result.chapterIndex).toBe(244);
-    expect(result.detectedChapterNumber).toBe(245);
-  });
-});
-
-// ============================================
-// ragSearch tool — token budget truncation
-// ============================================
-describe("ragSearch tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should truncate results within token budget", async () => {
-    // Each result has ~100 chars → ~25 tokens. Budget is 4000 tokens.
-    const results = Array.from({ length: 200 }, (_, i) => ({
-      chunk: {
-        content: "x".repeat(100),
-        chapterTitle: `Ch ${i}`,
-        chapterIndex: i,
-        startCfi: `/4/${i}`,
-      },
-      score: 0.9 - i * 0.001,
-      matchType: "hybrid",
-      highlights: [],
-    }));
-    vi.mocked(search).mockResolvedValue(results as any);
-
-    const tool = createRagSearchTool("book-1");
-    const result = (await tool.execute({ query: "test" })) as any;
-
-    // Should have stopped before all 200 results
-    expect(result.returnedResults).toBeLessThan(200);
-    expect(result.totalTokens).toBeLessThanOrEqual(4000);
-    expect(result.tokenBudget).toBe(4000);
-  });
-
-  it("should pass search parameters correctly", async () => {
-    vi.mocked(search).mockResolvedValue([]);
-
-    const tool = createRagSearchTool("book-1");
-    await tool.execute({ query: "machine learning", mode: "vector", topK: 10 });
-
-    expect(search).toHaveBeenCalledWith({
-      query: "machine learning",
-      bookId: "book-1",
-      mode: "vector",
-      topK: 10,
-      threshold: 0.3,
-    });
-  });
-});
-
-// ============================================
-// ragContext tool — token budget
-// ============================================
-describe("ragContext tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should return chunks for the specified chapter", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, content: "Chunk A" }),
-      makeChunk({ chapterIndex: 0, content: "Chunk B" }),
-      makeChunk({ chapterIndex: 1, content: "Other chapter" }),
-    ] as any);
-
-    const tool = createRagContextTool("book-1");
-    const result = (await tool.execute({ chapterIndex: 0 })) as any;
-
-    expect(result.chapterIndex).toBe(0);
-    expect(result.context).toContain("Chunk A");
-    expect(result.context).toContain("Chunk B");
-    expect(result.context).not.toContain("Other chapter");
-    expect(result.sourceRefs).toHaveLength(2);
-    expect(result.chunks).toBeUndefined();
-  });
-
-  it("should truncate to token budget", async () => {
-    // Each chunk ~1600 tokens; budget is 3000
-    const bigChunks = Array.from({ length: 5 }, (_, i) =>
-      makeChunk({ chapterIndex: 0, content: "x".repeat(6400), id: `chunk-${i}` }),
-    );
-    vi.mocked(getChunks).mockResolvedValue(bigChunks as any);
-
-    const tool = createRagContextTool("book-1");
-    const result = (await tool.execute({ chapterIndex: 0, range: 2 })) as any;
-
-    expect(result.totalTokens).toBeLessThanOrEqual(3000);
-    expect(result.tokenBudget).toBe(3000);
-  });
-});
-
-// ============================================
-// summarize tool
-// ============================================
-describe("summarize tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should summarize a chapter", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 1, chapterTitle: "Ch 1", content: "Content of chapter 1" }),
-      makeChunk({ chapterIndex: 2, chapterTitle: "Ch 2", content: "Content of chapter 2" }),
-    ] as any);
-
-    const tool = createSummarizeTool("book-1");
-    const result = (await tool.execute({ scope: "chapter", chapterIndex: 1 })) as any;
-
-    expect(result.scope).toBe("chapter");
-    expect(result.chapterTitle).toBe("Ch 1");
-    expect(result.content).toContain("Content of chapter 1");
-  });
-
-  it("should return error for non-existent chapter", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, content: "Content" }),
-    ] as any);
-
-    const tool = createSummarizeTool("book-1");
-    const result = (await tool.execute({ scope: "chapter", chapterIndex: 99 })) as any;
-
-    expect(result.error).toContain("not found");
-  });
-
-  it("should summarize full book", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, chapterTitle: "Intro", content: "Intro content" }),
-      makeChunk({ chapterIndex: 1, chapterTitle: "Ch 1", content: "Ch 1 content" }),
-    ] as any);
-
-    const tool = createSummarizeTool("book-1");
-    const result = (await tool.execute({ scope: "book" })) as any;
-
-    expect(result.scope).toBe("book");
-    expect(result.totalChapters).toBe(2);
-    expect(result.chapters).toHaveLength(2);
-  });
-
-  it("should return error for invalid scope", async () => {
-    vi.mocked(getChunks).mockResolvedValue([] as any);
-
-    const tool = createSummarizeTool("book-1");
-    const result = (await tool.execute({ scope: "invalid" })) as any;
-
-    expect(result.error).toBeDefined();
-  });
-});
-
-// ============================================
-// extractEntities tool
-// ============================================
-describe("extractEntities tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should extract from specific chapter", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, chapterTitle: "Ch 0", content: "Alice met Bob" }),
-      makeChunk({ chapterIndex: 1, chapterTitle: "Ch 1", content: "Charlie arrived" }),
-    ] as any);
-
-    const tool = createExtractEntitiesTool("book-1");
-    const result = (await tool.execute({ chapterIndex: 0, entityType: "characters" })) as any;
-
-    expect(result.content).toContain("Alice met Bob");
-    expect(result.content).not.toContain("Charlie");
-    expect(result.entityType).toBe("characters");
-  });
-
-  it("should return error when no content found", async () => {
-    vi.mocked(getChunks).mockResolvedValue([] as any);
-
-    const tool = createExtractEntitiesTool("book-1");
-    const result = (await tool.execute({ chapterIndex: 99 })) as any;
-
-    expect(result.error).toBe("No content found");
-  });
-
-  it("should sample from all chapters when no chapterIndex", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, chapterTitle: "Ch 0", content: "Content 0" }),
-      makeChunk({ chapterIndex: 1, chapterTitle: "Ch 1", content: "Content 1" }),
-    ] as any);
-
-    const tool = createExtractEntitiesTool("book-1");
-    const result = (await tool.execute({ entityType: "all" })) as any;
-
-    expect(result.content).toContain("Content 0");
-    expect(result.content).toContain("Content 1");
-  });
-});
-
-// ============================================
-// analyzeArguments tool
-// ============================================
-describe("analyzeArguments tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should analyze arguments for a chapter", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, content: "The author argues..." }),
-    ] as any);
-
-    const tool = createAnalyzeArgumentsTool("book-1");
-    const result = (await tool.execute({ chapterIndex: 0, focusType: "main" })) as any;
-
-    expect(result.focusType).toBe("main");
-    expect(result.content).toContain("The author argues");
-    expect(result.instruction).toContain("main arguments");
-  });
-
-  it("should return error for empty content", async () => {
-    vi.mocked(getChunks).mockResolvedValue([] as any);
-
-    const tool = createAnalyzeArgumentsTool("book-1");
-    const result = (await tool.execute({ chapterIndex: 99 })) as any;
-
-    expect(result.error).toBe("No content found");
-  });
-});
-
-// ============================================
-// findQuotes tool
-// ============================================
-describe("findQuotes tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should find quotes with token budget", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, content: "A beautiful sentence here." }),
-      makeChunk({ chapterIndex: 0, content: "Another great passage." }),
-    ] as any);
-
-    const tool = createFindQuotesTool("book-1");
-    const result = (await tool.execute({ quoteType: "beautiful", maxQuotes: 3 })) as any;
-
-    expect(result.quoteType).toBe("beautiful");
-    expect(result.maxQuotes).toBe(3);
-    expect(result.content).toContain("beautiful sentence");
-    expect(result.instruction).toContain("beautiful");
-  });
-});
-
-// ============================================
-// compareSections tool
-// ============================================
-describe("compareSections tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should compare two chapters", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, chapterTitle: "Intro", content: "Intro content" }),
-      makeChunk({ chapterIndex: 1, chapterTitle: "Conclusion", content: "Conclusion content" }),
-    ] as any);
-
-    const tool = createCompareSectionsTool("book-1");
-    const result = (await tool.execute({
-      chapterIndex1: 0,
-      chapterIndex2: 1,
-      compareType: "themes",
-    })) as any;
-
-    expect(result.chapter1.title).toBe("Intro");
-    expect(result.chapter2.title).toBe("Conclusion");
-    expect(result.compareType).toBe("themes");
-  });
-
-  it("should return error if chapter not found", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, content: "Content" }),
-    ] as any);
-
-    const tool = createCompareSectionsTool("book-1");
-    const result = (await tool.execute({ chapterIndex1: 0, chapterIndex2: 99 })) as any;
-
-    expect(result.error).toBe("One or both chapters not found");
-  });
-});
-
-// ============================================
-// fallback content tools
-// ============================================
-describe("fallback content tools", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  function registerFallbackChapters(chapters?: any[]) {
-    vi.mocked(getBook).mockResolvedValue(makeBook({ isVectorized: false }) as any);
-    setFallbackContentProvider({
-      async getChapters() {
-        return (
-          chapters ?? [
-            {
-              index: 0,
-              title: "Chapter 1",
-              content:
-                "Opening paragraph.\n\nThe target passage explains how fallback citations find their position.",
-              segments: [
-                { text: "Opening paragraph.", cfi: "epubcfi(/6/2!/4/2)" },
-                {
-                  text: "The target passage explains how fallback citations find their position.",
-                  cfi: "epubcfi(/6/2!/4/4)",
-                },
-              ],
-            },
-          ]
-        );
-      },
-    });
-  }
-
-  it("returns compact fallback toc without previews by default", async () => {
-    registerFallbackChapters(
-      Array.from({ length: 30 }, (_, i) => ({
-        index: i,
-        title: `Chapter ${i + 1}`,
-        content: `Preview text for chapter ${i + 1}.`,
-        segments: [],
-      })),
-    );
-
-    const tool = createFallbackTocTool("book-1");
-    const result = (await tool.execute({})) as any;
-
-    expect(result.totalChapters).toBe(30);
-    expect(result.returned).toBe(20);
-    expect(result.hasMore).toBe(true);
-    expect(result.chapters[0].preview).toBeUndefined();
-  });
-
-  it("resolves fallback chapter references from original chapter content", async () => {
-    registerFallbackChapters([
-      { index: 241, title: "Section 242", content: "第242章 你说，我去做\n\n正文", segments: [] },
-      { index: 244, title: "Section 245", content: "第245章 交锋\n\n正文", segments: [] },
-    ]);
-
-    const tool = createFallbackResolveChapterReferenceTool("book-1");
-    const result = (await tool.execute({ query: "第245章" })) as any;
-
-    expect(result.matched).toBe(true);
-    expect(result.chapterIndex).toBe(244);
-  });
-
-  it("returns a segment CFI for fallback search matches", async () => {
-    registerFallbackChapters();
-
-    const tool = createFallbackSearchTool("book-1");
-    const result = (await tool.execute({ query: "target passage", topK: 1 })) as any;
-
-    expect(result.results[0].chapterTitle).toBe("Chapter 1");
-    expect(result.results[0].cfi).toBe("epubcfi(/6/2!/4/4)");
-    expect(result.results[0].cfiPrecision).toBe("segment");
-  });
-
-  it("registers fallback citations only when quoted text resolves to a segment CFI", async () => {
-    registerFallbackChapters();
-    vi.mocked(getChunks).mockResolvedValue([]);
-
-    const tool = createAddCitationTool("book-1");
-    const result = (await tool.execute({
-      citationIndex: 1,
-      chapterTitle: "Chapter 1",
-      chapterIndex: 0,
-      cfi: "",
-      quotedText: "target passage explains",
-      reasoning: "fallback source",
-    })) as any;
-
-    expect(result.type).toBe("citation");
-    expect(result.cfi).toBe("epubcfi(/6/2!/4/4)");
-  });
-
-  it("resolves a fallback citation when the model abbreviates the quote with an ellipsis", async () => {
-    registerFallbackChapters([
-      {
-        index: 11,
-        title: "重游泰国",
-        content:
-          "找人帮忙代填表格，结果第一道填错了，中间还重新排了一次队。工作人员告知，签证需要6~8个工作日才能办下来。",
-        segments: [
-          {
-            text: "找人帮忙代填表格，结果第一道填错了，中间还重新排了一次队。工作人员告知，签证需要6~8个工作日才能办下来。",
-            cfi: "epubcfi(/6/24!/4/8)",
-          },
-        ],
-      },
-    ]);
-    vi.mocked(getChunks).mockResolvedValue([]);
-
-    const tool = createAddCitationTool("book-1");
-    const result = (await tool.execute({
-      citationIndex: 1,
-      chapterTitle: "重游泰国",
-      chapterIndex: 11,
-      cfi: "",
-      quotedText:
-        "找人帮忙代填表格，结果第一道填错了……工作人员告知，签证需要6-8个工作日才能办下来。",
-      reasoning: "fallback source",
-    })) as any;
-
-    expect(result.type).toBe("citation");
-    expect(result.cfi).toBe("epubcfi(/6/24!/4/8)");
-  });
-
-  it("rejects fallback citations that cannot be resolved", async () => {
-    registerFallbackChapters();
-    vi.mocked(getChunks).mockResolvedValue([]);
-
-    const tool = createAddCitationTool("book-1");
-    const result = (await tool.execute({
-      citationIndex: 1,
-      chapterTitle: "Chapter 1",
-      chapterIndex: 0,
-      cfi: "epubcfi(/fake)",
-      quotedText: "not in this chapter",
-      reasoning: "fallback source",
-    })) as any;
-
-    expect(result.error).toContain("Could not resolve a precise CFI");
-  });
-});
-
-// ============================================
-// getAnnotations tool
-// ============================================
-describe("getAnnotations tool", () => {
+describe("get_annotations tool", () => {
   it("filters before paging and exposes entries after the first twenty", async () => {
     vi.mocked(getNotes).mockResolvedValue(
       Array.from({ length: 45 }, (_, i) => ({
@@ -924,7 +412,7 @@ describe("getAnnotations tool", () => {
     );
     const tool = findTool(
       getAvailableTools({ bookId: "a", isVectorized: false, enabledSkills: [] }),
-      "getAnnotations",
+      "get_annotations",
     );
     const args = { type: "notes", query: "odd" };
     expect(await tool.execute(args)).toMatchObject({ nextOffset: 20, complete: false });
@@ -978,84 +466,9 @@ describe("getAnnotations tool", () => {
 });
 
 // ============================================
-// addCitation tool — CFI refinement
+// library highlights
 // ============================================
-describe("addCitation tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should return citation metadata with refined CFI", async () => {
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({
-        chapterIndex: 0,
-        content: "First paragraph.\n\nSecond paragraph with target text here.",
-        startCfi: "/4/2",
-        endCfi: "/4/2end",
-        segmentCfis: ["/4/2/1", "/4/2/3"],
-      }),
-    ] as any);
-
-    const tool = createAddCitationTool("book-1");
-    const result = (await tool.execute({
-      citationIndex: 1,
-      chapterTitle: "Chapter 1",
-      chapterIndex: 0,
-      cfi: "/4/2",
-      quotedText: "target text here",
-      reasoning: "test",
-    })) as any;
-
-    expect(result.type).toBe("citation");
-    expect(result.citationIndex).toBe(1);
-    expect(result.bookId).toBe("book-1");
-    expect(result.cfi).toBeDefined();
-  });
-
-  it("should fallback to AI-provided CFI when refinement fails", async () => {
-    vi.mocked(getChunks).mockRejectedValue(new Error("DB error"));
-
-    const tool = createAddCitationTool("book-1");
-    const result = (await tool.execute({
-      citationIndex: 1,
-      chapterTitle: "Chapter 1",
-      chapterIndex: 0,
-      cfi: "/4/2/original",
-      quotedText: "some text",
-      reasoning: "test",
-    })) as any;
-
-    expect(result.cfi).toBe("/4/2/original");
-  });
-
-  it("should use endCfi when quote is in second half (no segmentCfis)", async () => {
-    const longContent = `${"A".repeat(200)}target text`;
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({
-        chapterIndex: 0,
-        content: longContent,
-        startCfi: "/4/start",
-        endCfi: "/4/end",
-        segmentCfis: [],
-      }),
-    ] as any);
-
-    const tool = createAddCitationTool("book-1");
-    const result = (await tool.execute({
-      citationIndex: 1,
-      chapterTitle: "Ch 1",
-      chapterIndex: 0,
-      cfi: "/4/start",
-      quotedText: "target text",
-      reasoning: "test",
-    })) as any;
-
-    expect(result.cfi).toBe("/4/end");
-  });
-});
-
-// ============================================
-// searchAllHighlights tool
-// ============================================
-describe("searchAllHighlights tool", () => {
+describe("library highlights", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("should return highlights with book titles", async () => {
@@ -1073,8 +486,8 @@ describe("searchAllHighlights tool", () => {
     ] as any);
 
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "searchAllHighlights");
-    const result = (await tool.execute({ reasoning: "test" })) as any;
+    const tool = findTool(tools, "get_annotations");
+    const result = (await tool.execute({ type: "highlights", reasoning: "test" })) as any;
 
     expect(result.highlights[0].bookTitle).toBe("My Book");
     expect(result.highlights[0].text).toBe("Important");
@@ -1089,8 +502,8 @@ describe("searchAllHighlights tool", () => {
     vi.mocked(getBooks).mockResolvedValue([makeBook({ id: "b1" })] as any);
 
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "searchAllHighlights");
-    const result = (await tool.execute({ reasoning: "test", days: 7 })) as any;
+    const tool = findTool(tools, "get_annotations");
+    const result = (await tool.execute({ type: "highlights", reasoning: "test", days: 7 })) as any;
 
     expect(result.total).toBe(1);
     expect(result.highlights[0].text).toBe("Recent");
@@ -1098,9 +511,9 @@ describe("searchAllHighlights tool", () => {
 });
 
 // ============================================
-// getReadingStats tool
+// get_reading_stats tool
 // ============================================
-describe("getReadingStats tool", () => {
+describe("get_reading_stats tool", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("should calculate reading statistics", async () => {
@@ -1115,7 +528,7 @@ describe("getReadingStats tool", () => {
     ] as any);
 
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "getReadingStats");
+    const tool = findTool(tools, "get_reading_stats");
     const result = (await tool.execute({ reasoning: "test" })) as any;
 
     expect(result.library.totalBooks).toBe(3);
@@ -1124,56 +537,6 @@ describe("getReadingStats tool", () => {
     expect(result.recentActivity.totalSessions).toBe(2);
     expect(result.recentActivity.totalReadingMinutes).toBe(30);
     expect(result.recentActivity.totalPagesRead).toBe(60);
-  });
-});
-
-// ============================================
-// classifyBooks tool
-// ============================================
-describe("classifyBooks tool", () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it("should return uncategorized books with content info", async () => {
-    vi.mocked(getBooks).mockResolvedValue([
-      makeBook({ id: "b1", tags: [] }),
-      makeBook({ id: "b2", tags: ["fiction"] }),
-    ] as any);
-    vi.mocked(getChunks).mockResolvedValue([
-      makeChunk({ chapterIndex: 0, chapterTitle: "Intro", content: "Sample text" }),
-    ] as any);
-
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "classifyBooks");
-    const result = (await tool.execute({ reasoning: "test" })) as any;
-
-    expect(result.uncategorizedCount).toBe(1);
-    expect(result.uncategorizedBooks[0].id).toBe("b1");
-    expect(result.existingTags).toContain("fiction");
-  });
-
-  it("should return specific book when bookId provided", async () => {
-    vi.mocked(getBooks).mockResolvedValue([makeBook({ id: "b1" })] as any);
-    vi.mocked(getBook).mockResolvedValue(makeBook({ id: "b1" }) as any);
-    vi.mocked(getChunks).mockResolvedValue([makeChunk({ content: "Content" })] as any);
-
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "classifyBooks");
-    const result = (await tool.execute({ reasoning: "test", bookId: "b1" })) as any;
-
-    expect(result.book).toBeDefined();
-    expect(result.book.id).toBe("b1");
-  });
-
-  it("should return error if specific book not found", async () => {
-    vi.mocked(getBooks).mockResolvedValue([] as any);
-    vi.mocked(getBook).mockResolvedValue(null as any);
-
-    const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "classifyBooks");
-    const result = (await tool.execute({ reasoning: "test", bookId: "nonexistent" })) as any;
-
-    expect(result.success).toBe(false);
-    expect(result.error).toContain("not found");
   });
 });
 
@@ -1689,9 +1052,9 @@ describe("getSkills tool", () => {
 });
 
 // ============================================
-// searchAllNotes tool
+// library notes
 // ============================================
-describe("searchAllNotes tool", () => {
+describe("library notes", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("continues a merged page without reporting the page size as a library total", async () => {
@@ -1705,14 +1068,14 @@ describe("searchAllNotes tool", () => {
     ] as any);
     const tool = findTool(
       getAvailableTools({ isVectorized: false, enabledSkills: [] }),
-      "searchAllNotes",
+      "get_annotations",
     );
-    expect(await tool.execute({ limit: 2 })).toMatchObject({
+    expect(await tool.execute({ type: "notes", limit: 2 })).toMatchObject({
       nextOffset: 2,
       total: undefined,
       notes: [{ title: "new" }, { title: "mid" }],
     });
-    expect(await tool.execute({ limit: 2, offset: 2 })).toMatchObject({
+    expect(await tool.execute({ type: "notes", limit: 2, offset: 2 })).toMatchObject({
       total: 3,
       notes: [{ title: "old" }],
     });
@@ -1741,8 +1104,8 @@ describe("searchAllNotes tool", () => {
     vi.mocked(getBooks).mockResolvedValue([makeBook({ id: "b1" })] as any);
 
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "searchAllNotes");
-    const result = (await tool.execute({ reasoning: "test" })) as any;
+    const tool = findTool(tools, "get_annotations");
+    const result = (await tool.execute({ type: "notes", reasoning: "test" })) as any;
 
     expect(result.total).toBe(2);
     const types = result.notes.map((n: any) => n.type);
@@ -1762,8 +1125,12 @@ describe("searchAllNotes tool", () => {
     ] as any);
 
     const tools = getAvailableTools({ bookId: null, isVectorized: false, enabledSkills: [] });
-    const tool = findTool(tools, "searchAllNotes");
-    const result = (await tool.execute({ reasoning: "test", bookTitle: "Python" })) as any;
+    const tool = findTool(tools, "get_annotations");
+    const result = (await tool.execute({
+      type: "notes",
+      reasoning: "test",
+      bookTitle: "Python",
+    })) as any;
 
     expect(result.total).toBe(1);
     expect(result.notes[0].bookTitle).toBe("Python Cookbook");

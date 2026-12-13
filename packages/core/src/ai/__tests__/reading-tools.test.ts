@@ -58,6 +58,24 @@ function fixture(
   };
 }
 describe("model-facing reading tools", () => {
+  it("matches explicit chapter labels inside the scoped TOC, retaining ambiguous candidates", async () => {
+    const { run, open, read } = fixture();
+    open.mockResolvedValue({
+      chapters: ["第245章 交锋", "第二百四十五章 归途", "Section 245", "第245卷"].map(
+        (title, i) => ({ id: String(i), title, start: i, end: i }),
+      ),
+      read,
+    });
+    for (const query of ["第二百四十五章", "245章", "第２４５章"]) {
+      expect(await run("get_toc", { query })).toMatchObject({
+        total: 2,
+        items: [{ chapterId: "0" }, { chapterId: "1" }],
+      });
+    }
+    expect(await run("get_toc", { query: "交锋" })).toMatchObject({ total: 1 });
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("reads the current chapter to the end without a TOC call or repeated extraction", async () => {
     const { run, text, read, open } = fixture();
     let cursor: string | undefined;

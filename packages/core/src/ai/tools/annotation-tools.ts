@@ -1,14 +1,16 @@
-/**
- * Annotation Tools — getAnnotations, addCitation
- */
-import { getChunks, getHighlights, getNotes } from "../../db/database";
-import { resolveFallbackCitationSource } from "../fallback-source-resolver";
+import {
+  getHighlights,
+  getNotes,
+  getAllHighlights,
+  getAllNotes,
+  getBooks,
+} from "../../db/database";
 import type { ToolDefinition } from "./tool-types";
 
 /** Create get annotations tool for a specific book */
 export function createGetAnnotationsTool(bookId: string): ToolDefinition {
   return {
-    name: "getAnnotations",
+    name: "get_annotations",
     description:
       "Page through the user's highlights and notes in this book. Repeat the same filters with nextOffset to continue.",
     parameters: {
@@ -67,176 +69,116 @@ export function createGetAnnotationsTool(bookId: string): ToolDefinition {
   };
 }
 
-/** Create add citation tool for a specific book */
-export function createAddCitationTool(bookId: string): ToolDefinition {
+/** The application, never a model-supplied book ID, selects the annotation scope. */
+export function createLibraryAnnotationsTool(): ToolDefinition {
   return {
-    name: "addCitation",
+    name: "get_annotations",
     description:
-      "Register a clickable citation for specific book content. Use a precise CFI returned by retrieval when available. For fallback content without a returned CFI, pass an empty cfi together with the exact chapterIndex and a verbatim quotedText excerpt; the tool will resolve the paragraph CFI. Never guess a CFI. After a successful call, use the matching [1], [2], [3] marker.",
+      "Page through highlights or notes across the library. Notes include comments on highlights. Continue with nextOffset and the same filters.",
     parameters: {
-      citationIndex: {
-        type: "number",
-        description:
-          "The citation number you will use in your response text. If you write [1] in your response, pass 1 here. If you write [2], pass 2. This MUST match the [N] marker in your response text.",
-        required: true,
-      },
-      chapterTitle: {
-        type: "string",
-        description:
-          "The chapter title where this content is from (get this from ragSearch or other tool results)",
-        required: true,
-      },
-      chapterIndex: {
-        type: "number",
-        description: "The chapter index number (get this from ragSearch or other tool results)",
-        required: true,
-      },
-      cfi: {
-        type: "string",
-        description:
-          "REQUIRED: The exact CFI (Canonical Fragment Identifier) from ragSearch or other tool results. Extract the 'cfi' field from the search result or chunk that contains your quoted text. This CFI enables users to jump to the precise location in the book. NEVER pass empty string - if the tool result has a CFI, you MUST use it.",
-        required: true,
-      },
-      quotedText: {
-        type: "string",
-        description:
-          "A short excerpt of the actual text being cited (max 200 characters). This helps users verify the citation.",
-        required: true,
-      },
-      reasoning: {
-        type: "string",
-        description: "Brief explanation of why you are citing this source",
-        required: true,
-      },
+      type: { type: "string", required: true, description: "'highlights' or 'notes'" },
+      days: { type: "number", description: "Only include the most recent N days" },
+      bookTitle: { type: "string", description: "Filter by part of a book title" },
+      offset: { type: "number", description: "Previous nextOffset or zero" },
+      limit: { type: "number", description: "Page size, default 20, maximum 100" },
     },
     execute: async (args) => {
-      const citationIndex = args.citationIndex as number;
-      const chapterTitle = args.chapterTitle as string;
-      const chapterIndex = args.chapterIndex as number;
-      const aiCfi = (args.cfi as string) || "";
-      const quotedText = (args.quotedText as string).slice(0, 200);
+      if (args.type !== "highlights" && args.type !== "notes")
+        return { error: "INVALID_ANNOTATION_TYPE" };
+      const offset = Number.isSafeInteger(args.offset) ? Math.max(0, Number(args.offset)) : 0;
+      const limit = Number.isSafeInteger(args.limit)
+        ? Math.min(100, Math.max(1, Number(args.limit)))
+        : 20;
+      const end = offset + limit;
+      const days = args.days as number | undefined;
+      const bookTitleSearch = (args.bookTitle as string)?.toLowerCase();
+      const books = await getBooks();
+      const bookMap = new Map(books.map((b) => [b.id, b.meta.title]));
+      const bookIds = bookTitleSearch
+        ? books
+            .filter((b) => b.meta.title?.toLowerCase().includes(bookTitleSearch))
+            .map((b) => b.id)
+        : undefined;
 
-      // Refine CFI: the AI only gets chunk-level startCfi, which may point to the
-      // beginning of a chunk while the quoted text is in the middle/end.
-      // Use segmentCfis (per-paragraph CFIs) for precise navigation when available,
-      // falling back to startCfi/endCfi heuristic for older data.
-      let refinedCfi = aiCfi;
-      let hasIndexedChapterChunks = false;
-      let chunkLookupFailed = false;
-      try {
-        const chunks = await getChunks(bookId);
-        const chapterChunks = chunks.filter((c) => c.chapterIndex === chapterIndex);
-        hasIndexedChapterChunks = chapterChunks.length > 0;
-
-        // Find the chunk that contains the quoted text
-        const normalizedQuote = quotedText.replace(/\s+/g, "");
-        let bestChunk = null;
-        let bestPos = -1;
-        for (const chunk of chapterChunks) {
-          const normalizedContent = chunk.content.replace(/\s+/g, "");
-          const pos = normalizedContent.indexOf(normalizedQuote);
-          if (pos !== -1) {
-            bestChunk = chunk;
-            bestPos = pos;
-            break;
-          }
-        }
-
-        // Fallback: try partial match (first 30 chars of quoted text)
-        if (!bestChunk && normalizedQuote.length > 30) {
-          const partialQuote = normalizedQuote.slice(0, 30);
-          for (const chunk of chapterChunks) {
-            const normalizedContent = chunk.content.replace(/\s+/g, "");
-            const pos = normalizedContent.indexOf(partialQuote);
-            if (pos !== -1) {
-              bestChunk = chunk;
-              bestPos = pos;
-              break;
-            }
-          }
-        }
-
-        if (bestChunk) {
-          if (bestChunk.segmentCfis && bestChunk.segmentCfis.length > 0) {
-            // Paragraph-level lookup: split chunk content into segments,
-            // find which segment contains the quoted text, use that segment's CFI
-            const segments = bestChunk.content.split("\n\n");
-            let charsBefore = 0;
-            let found = false;
-            for (let i = 0; i < segments.length; i++) {
-              const segLen = segments[i].replace(/\s+/g, "").length;
-              if (charsBefore + segLen > bestPos && i < bestChunk.segmentCfis.length) {
-                refinedCfi = bestChunk.segmentCfis[i];
-                found = true;
-                break;
-              }
-              charsBefore += segLen;
-            }
-            if (!found) {
-              refinedCfi = bestChunk.startCfi || aiCfi;
-            }
-          } else {
-            // No segmentCfis (old data): use startCfi/endCfi heuristic
-            const normalizedContent = bestChunk.content.replace(/\s+/g, "");
-            const contentLen = normalizedContent.length;
-            if (bestPos > contentLen / 2 && bestChunk.endCfi) {
-              refinedCfi = bestChunk.endCfi;
-            } else {
-              refinedCfi = bestChunk.startCfi || aiCfi;
-            }
-          }
-        }
-      } catch (e) {
-        // If refinement fails, fall back to AI-provided CFI
-        chunkLookupFailed = true;
-        console.warn("[addCitation] CFI refinement failed, using AI-provided CFI:", e);
-      }
-
-      if (!hasIndexedChapterChunks && !chunkLookupFailed) {
-        try {
-          const fallbackSource = await resolveFallbackCitationSource({
-            bookId,
-            chapterIndex,
-            quotedText,
-            preferredCfi: aiCfi,
-          });
-
-          if (!fallbackSource) {
-            return {
-              error:
-                "Could not resolve a precise CFI for this fallback citation. Use a plain chapter/source reference instead, or index the book for precise jump links.",
-              chapterTitle,
-              chapterIndex,
-              quotedText,
-            };
-          }
-
-          refinedCfi = fallbackSource.cfi;
-        } catch (e) {
-          return {
-            error:
-              e instanceof Error
-                ? e.message
-                : "Could not resolve a precise CFI for this fallback citation",
+      if (args.type === "highlights") {
+        const cutoff = days ? Date.now() - days * 86400000 : 0;
+        const highlights = (await getAllHighlights(end + 1, { bookIds })).filter(
+          (h) => h.createdAt >= cutoff,
+        );
+        const nextOffset = highlights.length > end ? end : undefined;
+        const page = highlights.slice(offset, end);
+        return {
+          nextOffset,
+          showing: page.length,
+          total: nextOffset || (!page.length && offset) ? undefined : offset + page.length,
+          highlights: page.map(({ text, note, bookId, chapterTitle, color, createdAt }) => ({
+            text,
+            note,
+            bookTitle: bookMap.get(bookId) || "Unknown",
             chapterTitle,
-            chapterIndex,
-            quotedText,
-          };
-        }
+            color,
+            createdAt,
+          })),
+        };
+      }
+      // Apply both filters before LIMIT. The most recent highlights may have
+      // no notes, or may all belong to unrelated books.
+      const [notes, highlightNotes] = await Promise.all([
+        getAllNotes(end + 1, { bookIds }),
+        getAllHighlights(end + 1, { bookIds, withNotes: true }),
+      ]);
+
+      let allNotes = [
+        ...notes.map((n) => ({
+          type: "note" as const,
+          title: n.title,
+          content: n.content,
+          bookId: n.bookId,
+          chapterTitle: n.chapterTitle,
+          tags: n.tags,
+          createdAt: n.createdAt,
+        })),
+        ...highlightNotes.map((h) => ({
+          type: "highlight_note" as const,
+          title: h.text.slice(0, 50) + (h.text.length > 50 ? "..." : ""),
+          content: h.note || "",
+          bookId: h.bookId,
+          chapterTitle: h.chapterTitle,
+          highlightedText: h.text,
+          createdAt: h.createdAt,
+        })),
+      ];
+
+      if (days) {
+        const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+        allNotes = allNotes.filter((n) => n.createdAt >= cutoff);
       }
 
-      // Return citation metadata
-      // The message pipeline will assign citation numbers and create CitationPart objects
+      if (bookTitleSearch) {
+        allNotes = allNotes.filter((n) => {
+          const title = bookMap.get(n.bookId)?.toLowerCase() || "";
+          return title?.includes(bookTitleSearch);
+        });
+      }
+
+      allNotes.sort((a, b) => b.createdAt - a.createdAt);
+      const nextOffset = allNotes.length > end ? end : undefined;
+      allNotes = allNotes.slice(offset, end);
+
       return {
-        type: "citation",
-        bookId,
-        chapterTitle,
-        chapterIndex,
-        cfi: refinedCfi,
-        text: quotedText,
-        citationIndex,
-        timestamp: Date.now(),
-        message: `Citation [${citationIndex}] registered: "${chapterTitle}" - Reference this in your response as [${citationIndex}].`,
+        nextOffset,
+        showing: allNotes.length,
+        total: nextOffset || (!allNotes.length && offset) ? undefined : offset + allNotes.length,
+        notes: allNotes.map((n) => ({
+          type: n.type,
+          title: n.title,
+          content: n.content,
+          bookTitle: bookMap.get(n.bookId) || "Unknown",
+          chapterTitle: n.chapterTitle,
+          highlightedText: n.type === "highlight_note" ? n.highlightedText : undefined,
+          tags: n.type === "note" ? n.tags : undefined,
+          createdAt: n.createdAt,
+        })),
       };
     },
   };

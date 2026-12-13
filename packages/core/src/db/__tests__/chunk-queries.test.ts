@@ -27,11 +27,9 @@ const coreMocks = vi.hoisted(() => ({
 
 vi.mock("../db-core", () => coreMocks);
 
-const {
-  getChunks,
-  insertChunks,
-  deleteChunks,
-} = await import("../chunk-queries");
+const { getChunks, getIndexedBookSample, insertChunks, deleteChunks } = await import(
+  "../chunk-queries"
+);
 
 describe("chunk-queries", () => {
   beforeEach(() => {
@@ -42,6 +40,21 @@ describe("chunk-queries", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("limits samples to the indexed edition without fetching embeddings", async () => {
+    mockLocalDb.select.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      { chapter_title: "Intro", excerpt: "x".repeat(1200) },
+      { chapter_title: "Intro", excerpt: "y".repeat(900) },
+    ]);
+    expect(await getIndexedBookSample("a", "stale")).toBeNull();
+    expect(mockLocalDb.select).toHaveBeenCalledWith(
+      expect.stringMatching(/p.file_hash = \?[\s\S]+LIMIT 5/),
+      ["a", "stale"],
+    );
+    const sample = await getIndexedBookSample("a", "v2");
+    expect(sample?.headings).toEqual(["Intro"]);
+    expect(sample?.excerpt.length).toBe(1500);
   });
 
   describe("getChunks", () => {
@@ -147,10 +160,9 @@ describe("chunk-queries", () => {
       mockLocalDb.execute.mockResolvedValue(undefined);
 
       await deleteChunks("book-1");
-      expect(mockLocalDb.execute).toHaveBeenCalledWith(
-        "DELETE FROM chunks WHERE book_id = ?",
-        ["book-1"],
-      );
+      expect(mockLocalDb.execute).toHaveBeenCalledWith("DELETE FROM chunks WHERE book_id = ?", [
+        "book-1",
+      ]);
     });
   });
 });

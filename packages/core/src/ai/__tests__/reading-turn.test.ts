@@ -62,7 +62,6 @@ it("carries a frozen chapter through the actual LangGraph loop and stores only v
         currentPosition: { percentage: 50, cfi: "loc" },
         surroundingText: "page excerpt",
       } as ReadingContext,
-      semanticContext: null,
       enabledSkills: [],
       isVectorized: false,
       aiConfig: { endpoints: [], slidingWindowSize: 8 } as unknown as AIConfig,
@@ -170,7 +169,6 @@ it("can list the protected directory and read ten earlier chapters serially in o
         surroundingText: "当前页",
       } as ReadingContext,
       spoilerFree: true,
-      semanticContext: null,
       enabledSkills: [],
       isVectorized: false,
       aiConfig: { endpoints: [], slidingWindowSize: 8 } as unknown as AIConfig,
@@ -219,7 +217,6 @@ function testTurn(model: FakeStreamingChatModel, supportsTools = true) {
       endpoints: [{ id: "e", supportsTools }],
       slidingWindowSize: 8,
     } as AIConfig,
-    semanticContext: null,
     enabledSkills: [],
     isVectorized: false,
     getAvailableTools: vi.fn(getAvailableTools),
@@ -380,7 +377,7 @@ it("applies the configured input budget inside the live graph before a follow-up
         ? [
             new AIMessageChunk({
               content: "",
-              tool_calls: [{ type: "tool_call", id: "c", name: "getAnnotations", args: {} }],
+              tool_calls: [{ type: "tool_call", id: "c", name: "get_annotations", args: {} }],
             }),
           ]
         : [new AIMessageChunk("partial")];
@@ -393,7 +390,7 @@ it("applies the configured input budget inside the live graph before a follow-up
     ...options,
     getAvailableTools: () => [
       {
-        name: "getAnnotations",
+        name: "get_annotations",
         description: "notes",
         parameters: {},
         execute: async () => ({ notes: ["长".repeat(5000)] }),

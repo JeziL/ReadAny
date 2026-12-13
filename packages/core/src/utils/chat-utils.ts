@@ -25,6 +25,7 @@ function findCitationIndexFromToolCalls(
     const result = parseToolResult(tc.result);
     if (!result || result.type !== "citation") continue;
     const matches =
+      (!result.bookId || result.bookId === entry.bookId) &&
       result.cfi === entry.cfi &&
       result.text === entry.text &&
       result.chapterTitle === entry.chapterTitle &&
@@ -115,7 +116,7 @@ export function convertToMessageV2(messages: any[]): MessageV2[] {
                 id: tc.id,
                 type: "tool_call",
                 name: tc.name,
-                args: tc.args,
+                args: tc.args ?? {},
                 result: tc.result,
                 error: tc.error,
                 status: tc.status || "completed",
@@ -195,7 +196,7 @@ export function convertToMessageV2(messages: any[]): MessageV2[] {
           id: tc.id,
           type: "tool_call",
           name: tc.name,
-          args: tc.args,
+          args: tc.args ?? {},
           result: tc.result,
           error: tc.error,
           status: tc.status || "completed",
@@ -210,7 +211,10 @@ export function convertToMessageV2(messages: any[]): MessageV2[] {
           ...citation,
           id: citation.id || `citation-${m.id}-${i}`,
           type: "citation",
-          citationIndex: citation.citationIndex ?? i + 1,
+          citationIndex:
+            citation.citationIndex ??
+            findCitationIndexFromToolCalls(citation, m.toolCalls) ??
+            i + 1,
           status: "completed",
           createdAt: m.createdAt,
         });
