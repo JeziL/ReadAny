@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import { MarkdownRenderer } from "@/components/chat/MarkdownRenderer";
 import {
   BoldIcon,
@@ -25,7 +26,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";

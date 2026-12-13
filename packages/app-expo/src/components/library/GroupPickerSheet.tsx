@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import { FolderPlusIcon } from "@/components/ui/Icon";
 import { type ThemeColors, fontSize, fontWeight, radius, spacing, useColors } from "@/styles/theme";
 import type { BookGroup } from "@readany/core/types";
@@ -9,7 +10,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";

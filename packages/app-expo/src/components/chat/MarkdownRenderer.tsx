@@ -61,7 +61,9 @@ function CodeBlockWithCopy({
           {t("common.copy", "复制")}
         </Text>
       </TouchableOpacity>
-      <Text style={style}>{code}</Text>
+      <Text selectable style={style}>
+        {code}
+      </Text>
     </View>
   );
 }
@@ -104,36 +106,12 @@ function CitationLink({
   colors: ThemeColors;
 }) {
   return (
-    <TouchableOpacity
+    <Text
       onPress={() => onCitationClick?.(citation)}
-      activeOpacity={0.7}
-      style={{
-        flexDirection: "row",
-        alignItems: "baseline",
-        marginHorizontal: 1,
-      }}
+      style={{ color: colors.primary, fontSize: fs.xs, fontWeight: "600" }}
     >
-      <Text
-        style={{
-          color: colors.primary,
-          fontSize: fs.xs,
-          fontWeight: "600",
-          lineHeight: fs.sm * 1.4,
-        }}
-      >
-        [{num}]
-      </Text>
-      <Text
-        style={{
-          color: colors.primary,
-          fontSize: 8,
-          marginLeft: 1,
-          lineHeight: fs.sm * 1.4,
-        }}
-      >
-        ↗
-      </Text>
-    </TouchableOpacity>
+      [{num}]↗
+    </Text>
   );
 }
 
@@ -194,6 +172,16 @@ export function MarkdownRenderer({
 
   const rules = useMemo<RenderRules>(
     () => ({
+      textgroup: (node: ASTNode, children: ReactNode[], _parents: ASTNode[], style: any) => (
+        <Text key={node.key} selectable style={style.textgroup}>
+          {children}
+        </Text>
+      ),
+      inline: (node: ASTNode, children: ReactNode[], _parents: ASTNode[], style: any) => (
+        <Text key={node.key} selectable style={style.inline}>
+          {children}
+        </Text>
+      ),
       fence: (node: ASTNode, children: ReactNode[], parentNodes: ASTNode[], style: any) => {
         const code = node.content || "";
         const lang = getCodeLanguage(node);
@@ -221,13 +209,13 @@ export function MarkdownRenderer({
         const readableStyle = [style, { color: getReadableTextColor(style, colors.foreground) }];
         if (citations && citations.length > 0 && /\[\d+\]/.test(text)) {
           return (
-            <Text key={node.key} style={readableStyle}>
+            <Text key={node.key} selectable style={readableStyle}>
               {renderTextWithCitations(text, citations, onCitationClick, colors)}
             </Text>
           );
         }
         return (
-          <Text key={node.key} style={readableStyle}>
+          <Text key={node.key} selectable style={readableStyle}>
             {text}
           </Text>
         );

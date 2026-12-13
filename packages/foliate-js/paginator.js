@@ -2215,7 +2215,7 @@ export class Paginator extends HTMLElement {
         this.containerPosition = previous + delta
         const moved = Math.abs(this.containerPosition - previous) >= 0.5
 
-        if (!moved && Math.abs(delta) > 2) {
+        if ((this.noContinuousScroll || this.noPreload) && !moved && Math.abs(delta) > 2) {
             const forward = this.#vertical ? delta < 0 : delta > 0
             if (forward && !this.atEnd) void this.next()
             else if (!forward && !this.atStart) void this.prev()
@@ -2351,12 +2351,16 @@ export class Paginator extends HTMLElement {
 
             const delta = currentVelocity * dt
             const before = this.containerPosition
-            if (this.#vertical) this.scrollBy(0, delta)
-            else this.scrollBy(delta, 0)
+            // In continuous mode inertia must use the full native scroll range.
+            // Page-turn bounds are only valid for paginated/discrete navigation.
+            if (this.noContinuousScroll) {
+                if (this.#vertical) this.scrollBy(0, delta)
+                else this.scrollBy(delta, 0)
+            } else this.containerPosition += delta
             const moved = Math.abs(this.containerPosition - before)
             if (moved < 0.01) {
                 const forward = this.#vertical ? delta < 0 : delta > 0
-                if (Math.abs(delta) > 2) {
+                if ((this.noContinuousScroll || this.noPreload) && Math.abs(delta) > 2) {
                     if (forward && !this.atEnd) void this.next()
                     else if (!forward && !this.atStart) void this.prev()
                 }
@@ -2761,10 +2765,10 @@ export class Paginator extends HTMLElement {
         // before the insertion so it can be restored once the view renders.
         const firstIndex = this.#sortedViews[0]?.[0]
         const isPrepend = this.scrolled && firstIndex != null && index < firstIndex
-        const startBefore = isPrepend ? this.#renderedStart : 0
         try {
             const src = await section.load()
             const data = await section.loadContent?.()
+            const startBefore = isPrepend ? this.#renderedStart : 0
             const view = this.#createView(index)
             const afterLoad = doc => {
                 if (doc.head) {
@@ -2796,16 +2800,13 @@ export class Paginator extends HTMLElement {
                     return
                 }
             }
-            // Keep the previously visible content anchored: the new view added
-            // `addedSize` px above it, so the scroll position must grow by the
-            // same amount. This corrects the browser's scroll-anchoring
-            // suppression at scrollTop 0 and is a no-op when anchoring already
-            // handled the shift (correction ≈ 0).
-            if (isPrepend) {
+            // Browsers suppress scroll anchoring at the origin. Compensate only
+            // while still at the origin so a gesture during loading is not reset.
+            if (isPrepend && startBefore < 0.5 && this.#renderedStart < 0.5) {
+                // At the scroll origin browsers suppress scroll anchoring. At
+                // other positions leave anchoring and ongoing gestures alone.
                 const addedSize = view.element.getBoundingClientRect()[this.sideProp]
-                const correction = startBefore + addedSize - this.#renderedStart
-                if (Math.abs(correction) > 0.5)
-                    this.containerPosition += (this.#vertical ? -1 : 1) * correction
+                this.containerPosition += (this.#vertical ? -1 : 1) * addedSize
             }
             this.dispatchEvent(new CustomEvent('create-overlayer', {
                 detail: {
@@ -2960,7 +2961,7 @@ export class Paginator extends HTMLElement {
             if (hasFocus) this.focusView()
             // Load remaining adjacent sections progressively;
             // keep #stabilizing true until fill completes
-            this.#fillPromise = this.#fillVisibleArea()
+            this.#fillPromise = this.#fillVisibleArea({ reanchor: !this.scrolled })
             this.#fillPromise.then(() => { this.#stabilizing = false })
         } else {
             // When direction changes, clear ALL views — no reuse possible

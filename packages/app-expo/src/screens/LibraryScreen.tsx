@@ -1,3 +1,5 @@
+import { TextInput } from "@/components/ui/TextInput";
+import { getLibraryGridMetrics } from "@/screens/library/grid-metrics";
 import { BookCard } from "@/components/library/BookCard";
 import { GroupCard } from "@/components/library/GroupCard";
 import { GroupPickerSheet } from "@/components/library/GroupPickerSheet";
@@ -68,7 +70,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -83,8 +84,6 @@ const BOOK_DARK_PNG = require("../../assets/book-dark.png");
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
-const NUM_COLUMNS = 3;
-const GRID_GAP = 12;
 
 function splitUrlPathSegments(pathname: string): string[] {
   return pathname.split("/").filter(Boolean);
@@ -135,10 +134,11 @@ export function LibraryScreen() {
   const { t } = useTranslation();
   const nav = useNavigation<Nav>();
   const layout = useResponsiveLayout();
-  const gridGap = layout.isTablet ? 16 : GRID_GAP;
-  const columnCount = layout.isTabletLandscape ? 5 : layout.isTablet ? 4 : NUM_COLUMNS;
-  const contentWidth = layout.centeredContentWidth;
-  const gridItemWidth = Math.floor((contentWidth - gridGap * (columnCount - 1)) / columnCount);
+  // Foldable devices can report a stale window size after a posture change.
+  // Use the actual laid-out width of the book grid as the source of truth.
+  const [gridWidth, setGridWidth] = useState(0);
+  const contentWidth = gridWidth || layout.centeredContentWidth;
+  const { gap: gridGap, columnCount, itemWidth: gridItemWidth } = getLibraryGridMetrics(contentWidth);
   const s = useMemo(
     () =>
       makeStyles(colors, {
@@ -980,7 +980,13 @@ export function LibraryScreen() {
 
       {/* Content */}
       <View style={s.content}>
-        <View style={s.contentInner}>
+        <View
+          style={s.contentInner}
+          onLayout={(event) => {
+            const width = event.nativeEvent.layout.width;
+            if (width > 0) setGridWidth((previous) => Math.abs(previous - width) < 0.5 ? previous : width);
+          }}
+        >
           {!isLoaded && (
             <View style={s.loadingWrap}>
               <ActivityIndicator size="large" color={colors.mutedForeground} />
@@ -1031,7 +1037,7 @@ export function LibraryScreen() {
               keyExtractor={(item) =>
                 item.type === "group" ? `group-${item.group.id}` : item.book.id
               }
-              key={`library-grid-${columnCount}`}
+              key={`library-grid-${columnCount}-${gridItemWidth}`}
               numColumns={columnCount}
               columnWrapperStyle={s.gridRow}
               contentContainerStyle={s.gridContent}
@@ -1183,7 +1189,7 @@ const makeStyles = (
     searchInputContainer: {
       flexDirection: "row",
       alignItems: "center",
-      height: 36,
+      minHeight: 36,
       paddingHorizontal: 10,
       gap: 6,
       borderRadius: radius.full,
@@ -1251,7 +1257,7 @@ const makeStyles = (
     sortText: { fontSize: fontSize.xs, color: colors.foreground },
     sortTextActive: { fontWeight: fontWeight.medium },
     content: { flex: 1, paddingHorizontal: layout.horizontalPadding, alignItems: "center" },
-    contentInner: { flex: 1, width: "100%", maxWidth: layout.contentWidth },
+    contentInner: { flex: 1, width: "100%", maxWidth: 1260 },
     loadingWrap: { flex: 1, alignItems: "center", justifyContent: "center" },
     importBanner: {
       flexDirection: "row",

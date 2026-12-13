@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import {
   BookOpenIcon,
   ChevronLeftIcon,
@@ -35,7 +36,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";

@@ -12,14 +12,11 @@ import { useTranslation } from "react-i18next";
 import {
   FlatList,
   Keyboard,
-  Modal,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -64,36 +61,14 @@ export function MessageList({
 
   const lastMsg = messages[messages.length - 1];
 
-  // Auto-scroll when new messages arrive or parts update
-  useEffect(() => {
-    if (isAtBottomRef.current && flatListRef.current && messages.length > 0) {
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: true });
-      }, 100);
+  const isUserScrollingRef = useRef(false);
+  const scrollToBottomIfFollowing = useCallback(() => {
+    if (isAtBottomRef.current) {
+      requestAnimationFrame(() => {
+        if (isAtBottomRef.current) flatListRef.current?.scrollToEnd({ animated: false });
+      });
     }
-  }, [messages.length]);
-
-  // Periodic scroll during streaming
-  useEffect(() => {
-    if (!isStreaming) return;
-    const interval = setInterval(() => {
-      if (isAtBottomRef.current) {
-        flatListRef.current?.scrollToEnd({ animated: true });
-      }
-    }, 300);
-    return () => clearInterval(interval);
-  }, [isStreaming]);
-
-  // Force scroll to bottom when streaming ends
-  useEffect(() => {
-    if (!isStreaming && flatListRef.current && messages.length > 0) {
-      setTimeout(() => {
-        flatListRef.current?.scrollToEnd({ animated: false });
-        isAtBottomRef.current = true;
-        setShowScrollDown(false);
-      }, 200);
-    }
-  }, [isStreaming, messages.length]);
+  }, []);
 
   // Listen for keyboard hide events to restore scroll position
   useEffect(() => {
@@ -118,19 +93,16 @@ export function MessageList({
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
     const nearBottom =
       contentSize.height - contentOffset.y - layoutMeasurement.height < BOTTOM_THRESHOLD;
-    isAtBottomRef.current = nearBottom;
-    setShowScrollDown(!nearBottom);
+    if (isUserScrollingRef.current) {
+      isAtBottomRef.current = nearBottom;
+      setShowScrollDown(!nearBottom);
+    }
   }, []);
 
   const handleScrollToBottom = useCallback(() => {
     isAtBottomRef.current = true;
     setShowScrollDown(false);
     flatListRef.current?.scrollToEnd({ animated: true });
-  }, []);
-
-  const [selectModalText, setSelectModalText] = useState<string | null>(null);
-  const handleBubbleLongPress = useCallback((text: string) => {
-    setSelectModalText(text);
   }, []);
 
   const renderMessage = useCallback(
@@ -146,11 +118,10 @@ export function MessageList({
           isStreaming={isLastMsgStreaming}
           currentStep={currentStep}
           onCitationClick={onCitationClick}
-          onLongPress={handleBubbleLongPress}
         />
       );
     },
-    [colors, messages.length, isStreaming, currentStep, onCitationClick, handleBubbleLongPress],
+    [colors, messages.length, isStreaming, currentStep, onCitationClick],
   );
 
   // Show indicator when streaming but no assistant content yet
@@ -169,7 +140,23 @@ export function MessageList({
         renderItem={renderMessage}
         contentContainerStyle={s.listContent}
         onScroll={handleScroll}
-        onScrollBeginDrag={Keyboard.dismiss}
+        onContentSizeChange={scrollToBottomIfFollowing}
+        onLayout={scrollToBottomIfFollowing}
+        onScrollBeginDrag={() => {
+          isUserScrollingRef.current = true;
+          Keyboard.dismiss();
+        }}
+        onScrollEndDrag={(event) => {
+          handleScroll(event);
+          isUserScrollingRef.current = false;
+        }}
+        onMomentumScrollBegin={() => {
+          isUserScrollingRef.current = true;
+        }}
+        onMomentumScrollEnd={(event) => {
+          handleScroll(event);
+          isUserScrollingRef.current = false;
+        }}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -198,12 +185,6 @@ export function MessageList({
           </TouchableOpacity>
         </View>
       )}
-
-      <SelectableTextModal
-        text={selectModalText}
-        colors={colors}
-        onClose={() => setSelectModalText(null)}
-      />
     </View>
   );
 }
@@ -252,24 +233,6 @@ interface MessageBubbleProps {
   isStreaming?: boolean;
   currentStep?: "thinking" | "tool_calling" | "responding" | "idle";
   onCitationClick?: (citation: CitationPart) => void;
-  onLongPress?: (text: string) => void;
-}
-
-function extractPlainText(message: MessageV2): string {
-  const parts: string[] = [];
-  for (const p of message.parts) {
-    if (p.type === "quote") {
-      const q = p as QuotePart;
-      if (q.text) parts.push(`> ${q.text}`);
-    } else if (p.type === "text") {
-      const t = p as TextPart;
-      if (t.text.trim()) parts.push(t.text);
-    } else if (p.type === "reasoning") {
-      const r = p as { reasoning?: string };
-      if (r.reasoning?.trim()) parts.push(r.reasoning);
-    }
-  }
-  return parts.join("\n\n");
 }
 
 function MessageBubble({
@@ -278,7 +241,6 @@ function MessageBubble({
   isStreaming,
   currentStep,
   onCitationClick,
-  onLongPress,
 }: MessageBubbleProps) {
   const s = makeStyles(colors);
 
@@ -289,19 +251,13 @@ function MessageBubble({
     );
   }, [message.parts]);
 
-  const triggerLongPress = useCallback(() => {
-    if (!onLongPress) return;
-    const text = extractPlainText(message);
-    if (text) onLongPress(text);
-  }, [message, onLongPress]);
-
   if (message.role === "user") {
     const quoteParts = message.parts.filter((p) => p.type === "quote") as QuotePart[];
     const textParts = message.parts.filter((p) => p.type === "text") as TextPart[];
 
     return (
       <View style={s.userRow}>
-        <Pressable style={s.userBubble} onLongPress={triggerLongPress} delayLongPress={300}>
+        <View style={s.userBubble}>
           {quoteParts.length > 0 && (
             <View style={{ gap: 4, marginBottom: textParts.length > 0 ? 6 : 0 }}>
               {quoteParts.map((q) => (
@@ -310,11 +266,11 @@ function MessageBubble({
             </View>
           )}
           {textParts.map((part) => (
-            <Text key={part.id} style={s.userText}>
+            <Text key={part.id} selectable style={s.userText}>
               {part.text}
             </Text>
           ))}
-        </Pressable>
+        </View>
       </View>
     );
   }
@@ -351,7 +307,7 @@ function MessageBubble({
 
   return (
     <View style={s.assistantRow}>
-      <Pressable onLongPress={triggerLongPress} delayLongPress={300}>
+      <View>
         {message.parts.map((part) => (
           <PartRenderer
             key={part.id}
@@ -360,7 +316,7 @@ function MessageBubble({
             onCitationClick={onCitationClick}
           />
         ))}
-      </Pressable>
+      </View>
       {showGapIndicator && <StreamingIndicator step="thinking" />}
       {!isStreaming && <CopyButton onPress={copyText} colors={colors} />}
     </View>
@@ -393,115 +349,6 @@ function CopyButton({ onPress, colors }: { onPress: () => void; colors: ThemeCol
         <CopyIcon size={13} color={colors.mutedForeground} />
       )}
     </TouchableOpacity>
-  );
-}
-
-function SelectableTextModal({
-  text,
-  colors,
-  onClose,
-}: {
-  text: string | null;
-  colors: ThemeColors;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const visible = text !== null;
-
-  useEffect(() => {
-    if (!visible) setCopied(false);
-  }, [visible]);
-
-  const handleCopyAll = useCallback(() => {
-    if (!text) return;
-    Clipboard.setStringAsync(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  }, [text]);
-
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable
-        style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end" }}
-        onPress={onClose}
-      >
-        <Pressable
-          style={{
-            backgroundColor: colors.background,
-            borderTopLeftRadius: 16,
-            borderTopRightRadius: 16,
-            paddingHorizontal: 16,
-            paddingTop: 12,
-            paddingBottom: 24,
-            maxHeight: "75%",
-          }}
-          onPress={() => {}}
-        >
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 8,
-            }}
-          >
-            <Text style={{ color: colors.mutedForeground, fontSize: fs.xs }}>
-              {t("chat.selectAndCopy", "长按选中文字复制")}
-            </Text>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              <TouchableOpacity
-                onPress={handleCopyAll}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                  paddingHorizontal: 8,
-                  paddingVertical: 4,
-                  borderRadius: 6,
-                  backgroundColor: copied ? `${colors.primary}14` : colors.muted,
-                }}
-              >
-                {copied ? (
-                  <CheckIcon size={13} color={colors.primary} />
-                ) : (
-                  <CopyIcon size={13} color={colors.foreground} />
-                )}
-                <Text style={{ color: colors.foreground, fontSize: fs.xs }}>
-                  {t("common.copyAll", "全部复制")}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={onClose}
-                style={{ paddingHorizontal: 8, paddingVertical: 4 }}
-              >
-                <Text style={{ color: colors.mutedForeground, fontSize: fs.sm }}>
-                  {t("common.close", "关闭")}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-          <TextInput
-            value={text ?? ""}
-            editable={false}
-            multiline
-            scrollEnabled
-            textAlignVertical="top"
-            selectionColor={colors.primary}
-            style={{
-              color: colors.foreground,
-              fontSize: fs.sm,
-              lineHeight: 22,
-              padding: 12,
-              backgroundColor: colors.muted,
-              borderRadius: 8,
-              minHeight: 200,
-              maxHeight: 480,
-            }}
-          />
-        </Pressable>
-      </Pressable>
-    </Modal>
   );
 }
 

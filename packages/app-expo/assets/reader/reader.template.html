@@ -2602,6 +2602,7 @@ html, body {
           -webkit-user-drag: none !important;
           touch-action: manipulation !important;
         }
+        [data-wr-footernote] { cursor: pointer; }
         ::selection { background: rgba(250, 204, 21, 0.4) !important; }
         ${verticalDoc ? getVerticalWritingCompatibilityStyles() : ''}
       `;
@@ -2720,6 +2721,17 @@ html, body {
         }
 
         const target = e.target || state.target;
+        const inlineNote = target && target.closest && target.closest('[data-wr-footernote]');
+        if (inlineNote) {
+          e.preventDefault();
+          e.stopPropagation();
+          const text = inlineNote.getAttribute('data-wr-footernote');
+          if (text) {
+            if (activeFootnoteTipKey === inlineNote) hideFootnoteTip();
+            else { activeFootnoteTipKey = inlineNote; if (!positionFootnoteTip(inlineNote, text)) hideFootnoteTip(); }
+          }
+          return;
+        }
         const interactiveTarget = target && target.closest
           ? target.closest('a[href], audio, video, button, input, select, textarea')
           : null;

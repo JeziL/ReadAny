@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import { type LANQRData, createLANServer } from "@readany/core/sync/lan-server";
 import type { ISyncBackend } from "@readany/core/sync/sync-backend";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -11,7 +12,6 @@ import {
   Modal,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";

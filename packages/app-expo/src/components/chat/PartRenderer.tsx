@@ -4,7 +4,11 @@ import { BrainIcon, CheckIcon, ChevronDownIcon, OctagonXIcon, XIcon } from "@/co
 import { useThrottledValue } from "@/hooks";
 import { fontSize as fs, fontWeight as fw, radius, useColors, withOpacity } from "@/styles/theme";
 import type { ThemeColors } from "@/styles/theme";
-import { getBookSearchLabel, getChapterReadLabel, getToolLabel } from "@readany/core/ai/tool-call-state";
+import {
+  getBookSearchLabel,
+  getChapterReadLabel,
+  getToolLabel,
+} from "@readany/core/ai/tool-call-state";
 import type {
   AbortedPart,
   CitationPart,
@@ -15,7 +19,7 @@ import type {
   TextPart,
   ToolCallPart,
 } from "@readany/core/types/message";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
@@ -91,6 +95,9 @@ function TextPartView({
 function ReasoningPartView({ part }: { part: ReasoningPart }) {
   const [isOpen, setIsOpen] = useState(part.status === "running" || part.status === "completed");
   const throttledText = useThrottledValue(part.text, 100);
+  const reasoningScrollRef = useRef<ScrollView>(null);
+  const followingReasoningRef = useRef(true);
+  const draggingReasoningRef = useRef(false);
   const { t } = useTranslation();
   const colors = useColors();
   const s = makeReasoningStyles(colors);
@@ -123,7 +130,25 @@ function ReasoningPartView({ part }: { part: ReasoningPart }) {
       {isOpen && (
         <View style={s.body}>
           <ScrollView
+            ref={reasoningScrollRef}
             style={s.bodyScroll}
+            onContentSizeChange={() => {
+              if (part.status === "running" && followingReasoningRef.current) {
+                reasoningScrollRef.current?.scrollToEnd({ animated: false });
+              }
+            }}
+            onScrollBeginDrag={() => {
+              draggingReasoningRef.current = true;
+            }}
+            onScrollEndDrag={() => {
+              draggingReasoningRef.current = false;
+            }}
+            onScroll={(event) => {
+              if (!draggingReasoningRef.current) return;
+              const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+              followingReasoningRef.current =
+                contentSize.height - contentOffset.y - layoutMeasurement.height < 40;
+            }}
             nestedScrollEnabled
             showsVerticalScrollIndicator={true}
             scrollEventThrottle={16}

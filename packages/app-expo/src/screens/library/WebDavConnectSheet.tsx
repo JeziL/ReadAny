@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import {
   DEFAULT_WEBDAV_IMPORT_REMOTE_ROOT,
   getPlatformService,
@@ -20,7 +21,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";

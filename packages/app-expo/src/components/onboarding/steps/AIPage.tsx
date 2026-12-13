@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import { DarkModeSvg } from "@/components/DarkModeSvg";
 import { KeyboardAwareScrollView } from "@/components/ui/KeyboardAwareScrollView";
 import { useTheme } from "@/styles/theme";
@@ -15,7 +16,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import Animated, { SlideInRight } from "react-native-reanimated";

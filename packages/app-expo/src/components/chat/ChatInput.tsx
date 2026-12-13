@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import {
   BrainIcon,
   ChevronDownIcon,
@@ -21,7 +22,6 @@ import {
   Platform,
   StyleSheet,
   Text,
-  TextInput,
   type TextInputContentSizeChangeEvent,
   TouchableOpacity,
   View,
@@ -46,7 +46,7 @@ interface ChatInputProps {
 
 const SINGLE_LINE_INPUT_HEIGHT = 46;
 const MAX_INPUT_HEIGHT = 112;
-const INPUT_PADDING_VERTICAL = 16;
+const INPUT_PADDING_VERTICAL = 20;
 
 export function ChatInput({
   onSend,
@@ -272,11 +272,10 @@ const makeStyles = (colors: ThemeColors) =>
       fontSize: fs.sm,
       color: colors.foreground,
       paddingHorizontal: 16,
-      paddingTop: 12,
-      paddingBottom: 6,
+      paddingTop: 10,
+      paddingBottom: 10,
       minHeight: SINGLE_LINE_INPUT_HEIGHT,
       maxHeight: MAX_INPUT_HEIGHT,
-      lineHeight: 20,
       textAlignVertical: "top",
     },
     actionBar: {

@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import {
   CalendarIcon,
   CheckIcon,
@@ -50,7 +51,6 @@ import {
   type StyleProp,
   StyleSheet,
   Text,
-  TextInput,
   type TextStyle,
   TouchableOpacity,
   View,

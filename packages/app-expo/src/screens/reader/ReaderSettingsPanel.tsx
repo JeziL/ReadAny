@@ -57,7 +57,7 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
       <View
         style={[
           s.bottomSheet,
-          { paddingBottom: insets.bottom || 16 },
+          { maxHeight: layout.height - Math.max(insets.top, 16) - 16, paddingBottom: Math.max(insets.bottom, 16) },
           layout.isTablet && {
             width: "100%",
           },
@@ -69,7 +69,7 @@ export function ReaderSettingsPanel({ visible, readSettings, bookId, onClose, on
             <XIcon size={18} color={colors.mutedForeground} />
           </TouchableOpacity>
         </View>
-        <ScrollView showsVerticalScrollIndicator={false}>
+        <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 16 }} showsVerticalScrollIndicator={false}>
           {/* Font Size */}
           <View style={s.settingRow}>
             <Text style={s.settingLabel}>{t("reader.fontSize", "字号")}</Text>

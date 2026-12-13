@@ -1,7 +1,7 @@
 /**
  * Recursive TOC (Table of Contents) tree item component.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 import { ChevronDownIcon, ChevronRightIcon } from "@/components/ui/Icon";
@@ -13,11 +13,15 @@ export function TOCTreeItem({
   item,
   level,
   currentChapter,
+  currentTocId,
+  onCurrentLayout,
   onSelect,
 }: {
   item: TOCItem;
   level: number;
   currentChapter: string;
+  currentTocId?: string;
+  onCurrentLayout: (node: View) => void;
   onSelect: (href: string) => void;
 }) {
   const colors = useColors();
@@ -25,16 +29,22 @@ export function TOCTreeItem({
   const children = item.subitems ?? [];
   const hasChildren = children.length > 0;
   const targetHref = getFirstTocHref(item);
-  const isCurrent = item.title === currentChapter;
+  const itemRef = useRef<View>(null);
+  const matchesCurrent = (entry: TOCItem) =>
+    currentTocId != null ? entry.id === currentTocId : entry.title === currentChapter;
+  const isCurrent = matchesCurrent(item);
   const hasCurrentChild = (items: TOCItem[]): boolean => {
     for (const child of items) {
-      if (child.title === currentChapter) return true;
+      if (matchesCurrent(child)) return true;
       if (child.subitems && hasCurrentChild(child.subitems)) return true;
     }
     return false;
   };
   const shouldExpand = hasChildren && hasCurrentChild(children);
   const [expanded, setExpanded] = useState(shouldExpand);
+  useEffect(() => {
+    if (shouldExpand) setExpanded(true);
+  }, [shouldExpand]);
   const handlePress = () => {
     if (targetHref) {
       onSelect(targetHref);
@@ -45,7 +55,13 @@ export function TOCTreeItem({
   };
 
   return (
-    <View>
+    <View
+      collapsable={false}
+      ref={itemRef}
+      onLayout={() => {
+        if (isCurrent && itemRef.current) onCurrentLayout(itemRef.current);
+      }}
+    >
       <TouchableOpacity
         style={[tocS.item, { paddingLeft: 12 + level * 16 }, isCurrent && tocS.itemActive]}
         onPress={handlePress}
@@ -78,6 +94,8 @@ export function TOCTreeItem({
               item={child}
               level={level + 1}
               currentChapter={currentChapter}
+              currentTocId={currentTocId}
+              onCurrentLayout={onCurrentLayout}
               onSelect={onSelect}
             />
           ))}

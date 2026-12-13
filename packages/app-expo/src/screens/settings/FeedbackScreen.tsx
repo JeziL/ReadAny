@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import { KeyboardAwareScrollView } from "@/components/ui/KeyboardAwareScrollView";
 import type { RootStackParamList } from "@/navigation/RootNavigator";
 import { useWebviewLabel } from "@/stores/webview-info-store";
@@ -32,7 +33,6 @@ import {
   Platform,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";

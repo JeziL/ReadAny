@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import { useColors, withOpacity } from "@/styles/theme";
 /**
  * GoalsSection.tsx — Mobile goal progress rings + inline add form.
@@ -13,7 +14,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";

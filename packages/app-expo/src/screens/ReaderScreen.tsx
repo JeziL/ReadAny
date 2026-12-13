@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import { MarkdownRenderer } from "@/components/chat/MarkdownRenderer";
 import { BookmarkRibbon } from "@/components/reader/BookmarkRibbon";
 import { ChapterTranslationSheet } from "@/components/reader/ChapterTranslationSheet";
@@ -65,7 +66,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -232,6 +232,7 @@ export function ReaderScreen({ route, navigation }: Props) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [progress, setProgress] = useState(0);
   const [currentChapter, setCurrentChapter] = useState("");
+  const [currentTocId, setCurrentTocId] = useState<string | undefined>();
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [toc, setToc] = useState<TOCItem[]>([]);
@@ -734,6 +735,7 @@ export function ReaderScreen({ route, navigation }: Props) {
         sessionProgressRef.current = { mode: "page", current: detail.section.current };
       }
       if (detail.tocItem?.label) setCurrentChapter(detail.tocItem.label);
+      setCurrentTocId(detail.tocItem?.id == null ? undefined : String(detail.tocItem.id));
       if (detail.cfi) {
         if (lastCfiRef.current && detail.cfi !== lastCfiRef.current) {
           const fractionDiff = Math.abs((detail.fraction ?? 0) - progress);
@@ -1445,7 +1447,7 @@ export function ReaderScreen({ route, navigation }: Props) {
       : layoutTopInset
     : 0;
   const readerBottomInset =
-    !showSearch && showBottomTimeBattery ? Math.max(insets.bottom, 8) + 14 : 0;
+    !showSearch && showBottomTimeBattery ? Math.max(insets.bottom, 8) + 30 : 0;
   const batteryLabel = batteryLevel == null ? "--%" : `${Math.round(batteryLevel * 100)}%`;
   const selectionPopoverSelection = selection
     ? {
@@ -2001,6 +2003,7 @@ export function ReaderScreen({ route, navigation }: Props) {
         toc={toc}
         bookmarks={bookBookmarks}
         currentChapter={currentChapter}
+        currentTocId={currentTocId}
         onClose={() => setShowTOC(false)}
         onTabChange={setTocActiveTab}
         onSelectTocItem={goToTocItem}

@@ -1,8 +1,9 @@
+import { TextInput } from "@/components/ui/TextInput";
 import { decodeConfig, encodeConfig } from "@readany/core/utils";
 import * as Clipboard from "expo-clipboard";
 import { memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { Alert, Text, TouchableOpacity, View } from "react-native";
 import { fontSize, fontWeight, radius, useColors } from "../../styles/theme";
 
 interface ConfigTransferProps {

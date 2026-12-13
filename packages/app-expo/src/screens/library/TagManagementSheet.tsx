@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import {
   CheckIcon,
   EditIcon,
@@ -17,7 +18,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";

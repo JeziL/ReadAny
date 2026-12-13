@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import { ClockIcon } from "@/components/ui/Icon";
 import { useResponsiveLayout } from "@/hooks/use-responsive-layout";
 import { useTTSStore } from "@/stores";
@@ -12,7 +13,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";

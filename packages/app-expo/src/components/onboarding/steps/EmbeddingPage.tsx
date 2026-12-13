@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/TextInput";
 import { DarkModeSvg } from "@/components/DarkModeSvg";
 import { KeyboardAwareScrollView } from "@/components/ui/KeyboardAwareScrollView";
 import { useVectorModelStore } from "@/stores/vector-model-store";
@@ -9,7 +10,7 @@ import { normalizeEmbeddingEndpointUrl, testEmbeddingEndpoint } from "@readany/c
 import { Check, Cloud, Plus, Trash2, X } from "lucide-react-native";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { SlideInRight } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import SearchSvg from "../../../../assets/illustrations/search.svg";
