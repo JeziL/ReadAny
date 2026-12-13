@@ -222,6 +222,9 @@ export default function AboutScreen() {
           </View>
 
           <Text style={styles.madeBy}>{t("about.madeBy", "Made with love by codedogQBY")}</Text>
+          <Text style={[styles.madeBy, { marginTop: 4 }]}>
+            {t("about.modifiedBy", "Modifications by JeziL")}
+          </Text>
         </View>
       </ScrollView>
     </SafeAreaView>

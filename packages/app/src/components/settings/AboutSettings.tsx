@@ -367,6 +367,7 @@ export function AboutSettings() {
       {/* Copyright */}
       <div className="mt-8 text-center text-xs text-muted-foreground/60">
         <p>© 2026 codedogQBY. All rights reserved.</p>
+        <p className="mt-1">{t("about.modifiedBy", "Modifications by JeziL")}</p>
         <p className="mt-1">{t("settings.license")}</p>
       </div>
     </div>

@@ -52,7 +52,8 @@
     "localDatabase": "本地数据库",
     "feedback": "问题反馈",
     "supportCenter": "帮助中心",
-    "madeBy": "由 NicePkg 用 ❤️ 打造"
+    "madeBy": "由 NicePkg 用 ❤️ 打造",
+    "modifiedBy": "修改：JeziL"
   },
   "feedback": {
     "title": "反馈建议",

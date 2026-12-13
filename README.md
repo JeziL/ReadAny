@@ -34,7 +34,17 @@
 
 ---
 
-> 🚀 **v2.0 Update**: Mobile apps (iOS/Android) now available! See [Mobile](#mobile-apps) section below.
+## 🚀 v2.0: A New AI Reading Assistant
+
+On desktop and mobile, the reading assistant can use your reading context to find source material as needed, helping you revisit a story, understand ideas, and organize your library.
+
+- **Questions follow your reading**: The composer shows the current book, chapter, and selection. Ask “summarize this chapter” and the assistant can read it as needed. The question stays tied to your position when you sent it, even if you turn the page while waiting. You can also remove the reading context and send just your question and any text you attach.
+- **Answers can draw on more of the book**: The assistant can inspect the table of contents, read chapters or passages, and search the text. Long chapters can be read in parts. Accessible text can be read and searched even without a vector index, while an index can improve retrieval.
+- **Sources are easier to check**: Citations can take you back to the original passage so you can check the context and continue reading. Selections and the visible page can also be cited.
+- **Revisit earlier material with fewer spoilers**: With spoiler protection enabled, EPUB access is limited to content up to your position when you send the question. The assistant can still look back through the available table of contents, text, and character references. For other formats, spoiler protection uses only excerpts you have provided.
+- **Organize your library with confidence**: In library chat, ask about books, notes, highlights, and reading statistics, or request changes to tags, groups, or book information. Proposed changes are shown for your confirmation before they are applied.
+
+Content coverage and answer quality depend on the book format, available text, and selected model. Pages whose text cannot be extracted, such as scanned PDF pages, may not be available to the assistant.
 
 ## AI-Native Reading Workflow
 
