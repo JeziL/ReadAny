@@ -11,6 +11,7 @@ import { useChatReaderStore } from "@/stores/chat-reader-store";
 import { useChatStore } from "@/stores/chat-store";
 import { useLibraryStore } from "@/stores/library-store";
 import { useSettingsStore } from "@/stores/settings-store";
+import { getChatDraftKey } from "@readany/core/stores/chat-store";
 import { getPlatformService } from "@readany/core/services";
 import type { CitationPart } from "@readany/core/types";
 import {
@@ -39,7 +40,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { ChatInput } from "./ChatInput";
@@ -58,10 +59,9 @@ function ThreadsSidebar({
 }) {
   const { t } = useTranslation();
   const getThreadsForContext = useChatStore((s) => s.getThreadsForContext);
-  const getActiveThreadId = useChatStore((s) => s.getActiveThreadId);
+  const activeThreadId = useChatStore((s) => s.generalActiveThreadId);
   const removeThread = useChatStore((s) => s.removeThread);
   const generalThreads = getThreadsForContext();
-  const activeThreadId = getActiveThreadId();
 
   return (
     <div
@@ -230,9 +230,14 @@ export function ChatPage() {
   const threads = useChatStore((s) => s.threads);
   const initialized = useChatStore((s) => s.initialized);
   const loadAllThreads = useChatStore((s) => s.loadAllThreads);
-  const createThread = useChatStore((s) => s.createThread);
   const setGeneralActiveThread = useChatStore((s) => s.setGeneralActiveThread);
-  const getActiveThreadId = useChatStore((s) => s.getActiveThreadId);
+  const activeThreadId = useChatStore((s) => s.generalActiveThreadId);
+  const beginChatEntry = useChatStore((s) => s.beginChatEntry);
+  const leaveChat = useChatStore((s) => s.leaveChat);
+  useLayoutEffect(() => {
+    beginChatEntry();
+    return () => leaveChat();
+  }, [beginChatEntry, leaveChat]);
   const { bookTitle } = useChatReaderStore();
   const books = useLibraryStore((s) => s.books);
 
@@ -271,7 +276,6 @@ export function ChatPage() {
     return () => document.removeEventListener("mousedown", handler);
   }, [showExportMenu]);
 
-  const activeThreadId = getActiveThreadId();
   const activeThread = threads.find((t) => t.id === activeThreadId);
 
   const handleSend = useCallback(
@@ -281,18 +285,14 @@ export function ChatPage() {
       const needsKey = endpoint ? providerRequiresApiKey(endpoint.provider) : true;
       if (!endpoint || (needsKey && !endpoint.apiKey) || !aiConfig.activeModel) {
         setConfigGuide("ai");
-        return;
+        return false;
       }
 
-      // /chats page should only use general threads (no bookId)
-      if (!activeThreadId) {
-        await createThread(undefined, content.slice(0, 50));
-        setTimeout(() => sendMessage(content, undefined, deepThinking, spoilerFree), 50);
-      } else {
-        sendMessage(content, undefined, deepThinking, spoilerFree);
-      }
+      // The streaming hook creates a thread only when the message is sent.
+      void sendMessage(content, undefined, deepThinking, spoilerFree);
+      return true;
     },
-    [activeThreadId, createThread, sendMessage],
+    [sendMessage],
   );
 
   const handleNewThread = useCallback(() => {
@@ -477,7 +477,7 @@ export function ChatPage() {
 
         {/* Input always at bottom with consistent position */}
         <div className="shrink-0 px-4 pb-3 pt-2">
-          <ChatInput onSend={handleSend} onStop={stopStream} isStreaming={isStreaming} />
+          <ChatInput draftKey={getChatDraftKey(undefined, activeThreadId)} onSend={handleSend} onStop={stopStream} isStreaming={isStreaming} />
         </div>
       </div>
 

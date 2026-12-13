@@ -1,4 +1,3 @@
-import { TextInput } from "@/components/ui/TextInput";
 import {
   BrainIcon,
   ChevronDownIcon,
@@ -7,7 +6,9 @@ import {
   StopCircleIcon,
   XIcon,
 } from "@/components/ui/Icon";
+import { TextInput } from "@/components/ui/TextInput";
 import { useKeyboardInsets } from "@/hooks/use-keyboard-insets";
+import { useChatStore } from "@/stores/chat-store";
 import { fontSize as fs, radius, useColors, withOpacity } from "@/styles/theme";
 import type { ThemeColors } from "@/styles/theme";
 import type { AttachedQuote } from "@readany/core/types";
@@ -28,12 +29,13 @@ import {
 } from "react-native";
 
 interface ChatInputProps {
+  draftKey: string;
   onSend: (
     text: string,
     deepThinking: boolean,
     spoilerFree: boolean,
     quotes?: AttachedQuote[],
-  ) => void;
+  ) => boolean | Promise<boolean>;
   spoilerFree?: boolean;
   onSpoilerFreeChange?: (value: boolean) => void;
   onStop?: () => void;
@@ -49,6 +51,7 @@ const MAX_INPUT_HEIGHT = 112;
 const INPUT_PADDING_VERTICAL = 20;
 
 export function ChatInput({
+  draftKey,
   onSend,
   spoilerFree = false,
   onSpoilerFreeChange,
@@ -59,13 +62,16 @@ export function ChatInput({
   placeholder,
   keyboardBottomOffset = 0,
 }: ChatInputProps) {
-  const [text, setText] = useState("");
+  const text = useChatStore((state) => state.drafts[draftKey] ?? "");
+  const setDraft = useChatStore((state) => state.setDraft);
+  const setText = useCallback((value: string) => setDraft(draftKey, value), [draftKey, setDraft]);
   const [deepThinking, setDeepThinking] = useState(false);
   const [inputHeight, setInputHeight] = useState(SINGLE_LINE_INPUT_HEIGHT);
   const { t } = useTranslation();
   const colors = useColors();
   const s = makeStyles(colors);
   const inputRef = useRef<TextInput>(null);
+  const sendingRef = useRef(false);
   const keyboardInsets = useKeyboardInsets();
   const effectiveKeyboardBottomOffset = keyboardBottomOffset ?? keyboardInsets.safeAreaBottom;
   const visibleKeyboardPadding =
@@ -76,21 +82,39 @@ export function ChatInput({
     ? visibleKeyboardPadding
     : Math.max(4, Math.min(keyboardInsets.safeAreaBottom, 8));
 
-  const handleSend = useCallback(() => {
+  const handleSend = useCallback(async () => {
     const trimmed = text.trim();
-    if (!trimmed && quotes.length === 0) return;
-    onSend(trimmed, deepThinking, spoilerFree, quotes.length > 0 ? quotes : undefined);
-    setInputHeight(SINGLE_LINE_INPUT_HEIGHT);
-    setText("");
-    setDeepThinking(false);
-  }, [text, deepThinking, spoilerFree, quotes, onSend]);
-
-  const handleTextChange = useCallback((nextText: string) => {
-    setText(nextText);
-    if (!nextText) {
-      setInputHeight(SINGLE_LINE_INPUT_HEIGHT);
+    if ((!trimmed && quotes.length === 0) || sendingRef.current) return;
+    sendingRef.current = true;
+    try {
+      const accepted = await onSend(
+        trimmed,
+        deepThinking,
+        spoilerFree,
+        quotes.length > 0 ? quotes : undefined,
+      );
+      if (accepted === false) return;
+      if ((useChatStore.getState().drafts[draftKey] ?? "") === text) {
+        setInputHeight(SINGLE_LINE_INPUT_HEIGHT);
+        setText("");
+      }
+      setDeepThinking(false);
+    } catch (error) {
+      console.error("[ChatInput] Failed to send message:", error);
+    } finally {
+      sendingRef.current = false;
     }
-  }, []);
+  }, [text, deepThinking, spoilerFree, quotes, onSend, setText, draftKey]);
+
+  const handleTextChange = useCallback(
+    (nextText: string) => {
+      setText(nextText);
+      if (!nextText) {
+        setInputHeight(SINGLE_LINE_INPUT_HEIGHT);
+      }
+    },
+    [setText],
+  );
 
   const handleContentSizeChange = useCallback(
     (e: TextInputContentSizeChangeEvent) => {

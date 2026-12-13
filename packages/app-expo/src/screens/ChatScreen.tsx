@@ -1,7 +1,8 @@
 import { formatLibraryProposal } from "@readany/core/ai/tools/library-plan";
 import type { RootStackParamList } from "@/navigation/RootNavigator";
 import { useBottomTabBarHeight } from "@react-navigation/bottom-tabs";
-import { useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { getChatDraftKey } from "@readany/core/stores/chat-store";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 /**
  * ChatScreen — full AI chat matching app-mobile ChatPage layout.
@@ -163,6 +164,14 @@ export function ChatScreen() {
   const loadAllThreads = useChatStore((s) => s.loadAllThreads);
   const removeThread = useChatStore((s) => s.removeThread);
   const setGeneralActiveThread = useChatStore((s) => s.setGeneralActiveThread);
+  const beginChatEntry = useChatStore((s) => s.beginChatEntry);
+  const leaveChat = useChatStore((s) => s.leaveChat);
+  const [entryReady, setEntryReady] = useState(false);
+  useFocusEffect(useCallback(() => {
+    beginChatEntry();
+    setEntryReady(true);
+    return () => { leaveChat(); setEntryReady(false); };
+  }, [beginChatEntry, leaveChat]));
   const getThreadsForContext = useChatStore((s) => s.getThreadsForContext);
 
   useEffect(() => {
@@ -221,10 +230,11 @@ export function ChatScreen() {
             },
           ],
         );
-        return;
+        return false;
       }
 
-      await sendMessage(text, undefined, deepThinking, spoilerFree, quotes, resolvedAIConfig);
+      void sendMessage(text, undefined, deepThinking, spoilerFree, quotes, resolvedAIConfig);
+      return true;
     },
     [sendMessage, navigation, t],
   );
@@ -403,6 +413,8 @@ export function ChatScreen() {
     ],
   );
 
+  if (!entryReady) return <View style={s.container} />;
+
   return (
     <SafeAreaView style={s.container} edges={["top"]}>
       <View style={s.shell}>
@@ -506,6 +518,7 @@ export function ChatScreen() {
               )}
             </View>
             <ChatInput
+              draftKey={getChatDraftKey(undefined, generalActiveThreadId)}
               onSend={handleSend}
               onStop={stopStream}
               isStreaming={isStreaming}

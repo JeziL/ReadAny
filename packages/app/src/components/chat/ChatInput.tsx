@@ -1,8 +1,9 @@
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 /**
  * ChatInput — sageread-style rounded card input with deep thinking option
  * Supports attached context quotes that display as chips above the textarea.
  */
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { useChatStore } from "@/stores/chat-store";
 import type { AttachedQuote } from "@readany/core/types";
 import { Brain, EyeOff, Quote, Send, Square, X } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
@@ -10,12 +11,13 @@ import { useTranslation } from "react-i18next";
 export type { AttachedQuote };
 
 interface ChatInputProps {
+  draftKey: string;
   onSend: (
     content: string,
     deepThinking?: boolean,
     spoilerFree?: boolean,
     quotes?: AttachedQuote[],
-  ) => void;
+  ) => boolean | Promise<boolean>;
   spoilerFree?: boolean;
   onSpoilerFreeChange?: (value: boolean) => void;
   onStop?: () => void;
@@ -28,6 +30,7 @@ interface ChatInputProps {
 }
 
 export function ChatInput({
+  draftKey,
   onSend,
   spoilerFree = false,
   onSpoilerFreeChange,
@@ -40,22 +43,39 @@ export function ChatInput({
   onRemoveQuote,
 }: ChatInputProps) {
   const { t } = useTranslation();
-  const [value, setValue] = useState("");
+  const value = useChatStore((state) => state.drafts[draftKey] ?? "");
+  const setDraft = useChatStore((state) => state.setDraft);
+  const setValue = useCallback((text: string) => setDraft(draftKey, text), [draftKey, setDraft]);
   const [deepThinking, setDeepThinking] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const sendingRef = useRef(false);
 
   const resolvedPlaceholder = placeholder || t("chat.askPlaceholder");
 
   const handleSend = useCallback(
-    (useDeepThinking: boolean = deepThinking) => {
+    async (useDeepThinking: boolean = deepThinking) => {
       const trimmed = value.trim();
-      if (trimmed || quotes.length > 0) {
-        onSend(trimmed, useDeepThinking, spoilerFree, quotes.length > 0 ? quotes : undefined);
-        setValue("");
-        if (textareaRef.current) textareaRef.current.style.height = "auto";
+      if ((!trimmed && quotes.length === 0) || sendingRef.current) return;
+      sendingRef.current = true;
+      try {
+        const accepted = await onSend(
+          trimmed,
+          useDeepThinking,
+          spoilerFree,
+          quotes.length > 0 ? quotes : undefined,
+        );
+        if (accepted === false) return;
+        if ((useChatStore.getState().drafts[draftKey] ?? "") === value) {
+          setValue("");
+          if (textareaRef.current) textareaRef.current.style.height = "auto";
+        }
+      } catch (error) {
+        console.error("[ChatInput] Failed to send message:", error);
+      } finally {
+        sendingRef.current = false;
       }
     },
-    [value, deepThinking, spoilerFree, onSend, quotes],
+    [value, deepThinking, spoilerFree, onSend, quotes, setValue, draftKey],
   );
 
   const handleKeyDown = useCallback(

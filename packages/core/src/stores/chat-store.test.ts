@@ -10,13 +10,16 @@ const dbMocks = vi.hoisted(() => ({
 
 vi.mock("../db/database", () => dbMocks);
 
-const { getChatStreamingKey, useChatStore } = await import("./chat-store");
+const { getChatDraftKey, getChatStreamingKey, useChatStore } = await import("./chat-store");
 
 function resetChatStore() {
   useChatStore.setState({
     threads: [],
     generalActiveThreadId: null,
     bookActiveThreadIds: {},
+    drafts: {},
+    draftQuotes: {},
+    resumeOnEntry: {},
     isStreaming: false,
     streamingContent: "",
     streamingSessions: {},
@@ -106,5 +109,85 @@ describe("useChatStore streaming sessions", () => {
 
     expect(useChatStore.getState().isStreaming).toBe(true);
     expect(useChatStore.getState().streamingSessions[bookKey]).toBeDefined();
+  });
+});
+
+describe("chat entry and drafts", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetChatStore();
+  });
+  it("starts a new conversation in each context without changing other books", () => {
+    const store = useChatStore.getState();
+    store.setGeneralActiveThread("general-old");
+    store.setBookActiveThread("book-1", "book-old");
+    store.setBookActiveThread("book-2", "other-book");
+    store.beginChatEntry("book-1");
+    expect(useChatStore.getState().getActiveThreadId("book-1")).toBeNull();
+    expect(useChatStore.getState().getActiveThreadId("book-2")).toBe("other-book");
+    store.beginChatEntry();
+    expect(useChatStore.getState().generalActiveThreadId).toBeNull();
+  });
+  it("preserves a draft and the conversation it belongs to", () => {
+    const store = useChatStore.getState();
+    store.setBookActiveThread("book-1", "old-thread");
+    const key = getChatDraftKey("book-1", "old-thread");
+    store.setDraft(key, "unfinished question");
+    store.beginChatEntry("book-1");
+    expect(useChatStore.getState().getActiveThreadId("book-1")).toBe("old-thread");
+    expect(useChatStore.getState().drafts[key]).toBe("unfinished question");
+    store.setDraft(key, "");
+    store.beginChatEntry("book-1");
+    expect(useChatStore.getState().getActiveThreadId("book-1")).toBeNull();
+  });
+  it("preserves a conversation with an unsent attached quote", () => {
+    const store = useChatStore.getState();
+    store.setBookActiveThread("book-1", "thread-1");
+    const key = getChatDraftKey("book-1", "thread-1");
+    store.setDraftQuotes(key, [{ id: "quote-1", text: "selected passage" }]);
+    store.beginChatEntry("book-1");
+    expect(useChatStore.getState().getActiveThreadId("book-1")).toBe("thread-1");
+    expect(useChatStore.getState().draftQuotes[key][0]?.text).toBe("selected passage");
+    store.setDraftQuotes(key, []);
+    expect(useChatStore.getState().draftQuotes[key]).toBeUndefined();
+  });
+  it("reopens an active stream without affecting the general assistant", () => {
+    const store = useChatStore.getState();
+    const key = getChatStreamingKey("book-1");
+    store.setGeneralActiveThread("general-old");
+    store.startStreamingSession({
+      key,
+      bookId: "book-1",
+      threadId: "streaming-thread",
+      isStreaming: true,
+      currentMessage: null,
+      currentStep: "thinking",
+      startedAt: 1,
+      updatedAt: 1,
+    });
+    store.beginChatEntry("book-1");
+    expect(useChatStore.getState().getActiveThreadId("book-1")).toBe("streaming-thread");
+    expect(useChatStore.getState().generalActiveThreadId).toBe("general-old");
+  });
+  it("reopens a response that finished while the user was away", () => {
+    const store = useChatStore.getState();
+    const key = getChatStreamingKey("book-1");
+    store.setBookActiveThread("book-1", "thread-1");
+    store.startStreamingSession({
+      key,
+      bookId: "book-1",
+      threadId: "thread-1",
+      isStreaming: true,
+      currentMessage: null,
+      currentStep: "thinking",
+      startedAt: 1,
+      updatedAt: 1,
+    });
+    store.leaveChat("book-1");
+    store.finishStreamingSession(key);
+    store.beginChatEntry("book-1");
+    expect(useChatStore.getState().getActiveThreadId("book-1")).toBe("thread-1");
+    store.beginChatEntry("book-1");
+    expect(useChatStore.getState().getActiveThreadId("book-1")).toBeNull();
   });
 });

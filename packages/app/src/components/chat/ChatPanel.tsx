@@ -6,6 +6,7 @@ import { useStreamingChat } from "@/hooks/use-streaming-chat";
 import { useChatStore } from "@/stores/chat-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useReadingContext } from "@readany/core/ai/reading-context-service";
+import { getChatDraftKey } from "@readany/core/stores/chat-store";
 import { getPlatformService } from "@readany/core/services";
 import type { Book, CitationPart } from "@readany/core/types";
 import {
@@ -29,12 +30,14 @@ import {
   MessageCirclePlus,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { type AttachedQuote, ChatInput } from "./ChatInput";
 import { MessageList } from "./MessageList";
 import { ModelSelector } from "./ModelSelector";
+
+const EMPTY_QUOTES: AttachedQuote[] = [];
 
 interface ChatPanelProps {
   readerSessionId: string;
@@ -48,10 +51,16 @@ export function ChatPanel({ readerSessionId, book, onNavigateToCitation }: ChatP
 
   const threads = useChatStore((s) => s.threads);
   const loadThreads = useChatStore((s) => s.loadThreads);
-  const createThread = useChatStore((s) => s.createThread);
   const removeThread = useChatStore((s) => s.removeThread);
   const setBookActiveThread = useChatStore((s) => s.setBookActiveThread);
-  const getActiveThreadId = useChatStore((s) => s.getActiveThreadId);
+  const activeThreadId = useChatStore((s) => bookId ? s.bookActiveThreadIds[bookId] || null : null);
+  const beginChatEntry = useChatStore((s) => s.beginChatEntry);
+  const leaveChat = useChatStore((s) => s.leaveChat);
+  useLayoutEffect(() => {
+    if (!bookId) return;
+    beginChatEntry(bookId);
+    return () => leaveChat(bookId);
+  }, [beginChatEntry, bookId, leaveChat]);
   const getThreadsForContext = useChatStore((s) => s.getThreadsForContext);
 
   const reading = useReadingContext(bookId, readerSessionId);
@@ -70,20 +79,17 @@ export function ChatPanel({ readerSessionId, book, onNavigateToCitation }: ChatP
     }
   }, [bookId, loadThreads]);
 
-  const activeThreadId = bookId ? getActiveThreadId(bookId) : null;
   const activeThread = threads.find((t) => t.id === activeThreadId);
   const bookThreads = bookId ? getThreadsForContext(bookId) : [];
-  const firstBookThreadId = bookThreads[0]?.id;
-
-  useEffect(() => {
-    if (bookId && !activeThreadId && firstBookThreadId) {
-      setBookActiveThread(bookId, firstBookThreadId);
-    }
-  }, [activeThreadId, bookId, firstBookThreadId, setBookActiveThread]);
-
   const [showThreadList, setShowThreadList] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
-  const [attachedQuotes, setAttachedQuotes] = useState<AttachedQuote[]>([]);
+  const draftKey = getChatDraftKey(bookId, activeThreadId);
+  const attachedQuotes = useChatStore((state) => state.draftQuotes[draftKey]) ?? EMPTY_QUOTES;
+  const setDraftQuotes = useChatStore((state) => state.setDraftQuotes);
+  const setAttachedQuotes = useCallback((update: AttachedQuote[] | ((previous: AttachedQuote[]) => AttachedQuote[])) => {
+    const previous = useChatStore.getState().draftQuotes[draftKey] ?? EMPTY_QUOTES;
+    setDraftQuotes(draftKey, typeof update === "function" ? update(previous) : update);
+  }, [draftKey, setDraftQuotes]);
   const [configGuide, setConfigGuide] = useState<ConfigGuideType>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -122,18 +128,19 @@ export function ChatPanel({ readerSessionId, book, onNavigateToCitation }: ChatP
       const needsKey = endpoint ? providerRequiresApiKey(endpoint.provider) : true;
       if (!endpoint || (needsKey && !endpoint.apiKey) || !aiConfig.activeModel) {
         setConfigGuide("ai");
-        return;
+        return false;
       }
 
       sendMessage(content, bookId, deepThinking, spoilerFree, quotes);
       setAttachedQuotes([]);
+      return true;
     },
-    [sendMessage, bookId],
+    [sendMessage, bookId, setAttachedQuotes],
   );
 
   const handleRemoveQuote = useCallback((id: string) => {
     setAttachedQuotes((prev) => prev.filter((q) => q.id !== id));
-  }, []);
+  }, [setAttachedQuotes]);
 
   // Check for pending quote when component mounts (from reader selection when panel was closed)
   useEffect(() => {
@@ -158,7 +165,7 @@ export function ChatPanel({ readerSessionId, book, onNavigateToCitation }: ChatP
       }
       sessionStorage.removeItem(pendingKey);
     }
-  }, [bookId, readerSessionId]);
+  }, [bookId, readerSessionId, setAttachedQuotes]);
 
   // Listen for "Ask AI" from reader selection — now adds quote to input instead of sending immediately
   useEffect(() => {
@@ -180,14 +187,11 @@ export function ChatPanel({ readerSessionId, book, onNavigateToCitation }: ChatP
     };
     window.addEventListener("ask-ai-from-reader", handler);
     return () => window.removeEventListener("ask-ai-from-reader", handler);
-  }, [bookId, readerSessionId]);
+  }, [bookId, readerSessionId, setAttachedQuotes]);
 
-  const handleNewThread = useCallback(async () => {
-    if (!bookId) return;
-    // If current thread is already empty (new conversation), don't create another
-    if (activeThread && activeThread.messages.length === 0) return;
-    await createThread(bookId);
-  }, [bookId, activeThread, createThread]);
+  const handleNewThread = useCallback(() => {
+    if (bookId) setBookActiveThread(bookId, null);
+  }, [bookId, setBookActiveThread]);
 
   const handleSelectThread = useCallback(
     (threadId: string) => {
@@ -484,6 +488,7 @@ export function ChatPanel({ readerSessionId, book, onNavigateToCitation }: ChatP
         </button>
         {!detached && excerptsOnly && <p className="px-2 pb-1 text-xs text-muted-foreground">{t("chat.excerptsOnly")}</p>}
         <ChatInput
+          draftKey={draftKey}
           spoilerFree={protectReading}
           onSpoilerFreeChange={setProtectReading}
           onSend={handleSend}

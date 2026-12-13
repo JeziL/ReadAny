@@ -1,3 +1,5 @@
+import { useFocusEffect } from "@react-navigation/native";
+import { getChatDraftKey } from "@readany/core/stores/chat-store";
 import { canOpenCitation } from "@readany/core/ai/reading-sources";
 import { openMobileBook } from "@/lib/library/open-mobile-book";
 import type { RootStackParamList } from "@/navigation/RootNavigator";
@@ -73,6 +75,8 @@ import {
 } from "@/styles/theme";
 import type { ThemeColors } from "@/styles/theme";
 
+const EMPTY_QUOTES: AttachedQuote[] = [];
+
 const THINK_PNG = require("../../assets/think.png");
 const THINK_DARK_PNG = require("../../assets/think-dark.png");
 
@@ -97,30 +101,18 @@ export function BookChatScreen({ route, navigation }: Props) {
   const { books } = useLibraryStore();
   const book = useMemo(() => books.find((b) => b.id === bookId), [books, bookId]);
 
-  // Initial quote from reader selection
-  const [quotes, setQuotes] = useState<AttachedQuote[]>([]);
-
-  useEffect(() => {
-    if (selectedText && quotes.length === 0) {
-      setQuotes([
-        {
-          id: `quote-${Date.now()}`,
-          text: selectedText,
-          source: chapterTitle || undefined,
-        },
-      ]);
-    }
-  }, [selectedText, chapterTitle, quotes.length]);
-
-  const handleRemoveQuote = useCallback((id: string) => {
-    setQuotes((prev) => prev.filter((q) => q.id !== id));
-  }, []);
-
   const threads = useChatStore((s) => s.threads);
   const loadThreads = useChatStore((s) => s.loadThreads);
-  const getActiveThreadId = useChatStore((s) => s.getActiveThreadId);
+  const activeThreadId = useChatStore((s) => s.bookActiveThreadIds[bookId] || null);
+  const beginChatEntry = useChatStore((s) => s.beginChatEntry);
+  const leaveChat = useChatStore((s) => s.leaveChat);
+  const [entryReady, setEntryReady] = useState(false);
+  useFocusEffect(useCallback(() => {
+    beginChatEntry(bookId);
+    setEntryReady(true);
+    return () => { leaveChat(bookId); setEntryReady(false); };
+  }, [beginChatEntry, bookId, leaveChat]));
   const setBookActiveThread = useChatStore((s) => s.setBookActiveThread);
-  const createThread = useChatStore((s) => s.createThread);
   const removeThread = useChatStore((s) => s.removeThread);
   const getThreadsForContext = useChatStore((s) => s.getThreadsForContext);
 
@@ -128,19 +120,29 @@ export function BookChatScreen({ route, navigation }: Props) {
     loadThreads(bookId);
   }, [bookId, loadThreads]);
 
-  const activeThreadId = getActiveThreadId(bookId);
   const activeThread = useMemo(
     () => (activeThreadId ? threads.find((t) => t.id === activeThreadId) : null),
     [threads, activeThreadId],
   );
-  const bookThreads = getThreadsForContext(bookId);
-  const firstBookThreadId = bookThreads[0]?.id;
+  const draftKey = getChatDraftKey(bookId, activeThreadId);
+  const quotes = useChatStore((state) => state.draftQuotes[draftKey]) ?? EMPTY_QUOTES;
+  const setDraftQuotes = useChatStore((state) => state.setDraftQuotes);
+  const setQuotes = useCallback((update: (previous: AttachedQuote[]) => AttachedQuote[]) => {
+    const previous = useChatStore.getState().draftQuotes[draftKey] ?? EMPTY_QUOTES;
+    setDraftQuotes(draftKey, update(previous));
+  }, [draftKey, setDraftQuotes]);
+  const selectionAddedRef = useRef(false);
   useEffect(() => {
-    if (!activeThreadId && firstBookThreadId) {
-      setBookActiveThread(bookId, firstBookThreadId);
-    }
-  }, [activeThreadId, bookId, firstBookThreadId, setBookActiveThread]);
+    if (!entryReady || !selectedText || selectionAddedRef.current) return;
+    selectionAddedRef.current = true;
+    setQuotes((previous) => previous.some((quote) => quote.text === selectedText)
+      ? previous : [...previous, { id: `quote-${Date.now()}`, text: selectedText, source: chapterTitle || undefined }]);
+  }, [chapterTitle, entryReady, selectedText, setQuotes]);
+  const handleRemoveQuote = useCallback((id: string) => {
+    setQuotes((previous) => previous.filter((quote) => quote.id !== id));
+  }, [setQuotes]);
 
+  const bookThreads = getThreadsForContext(bookId);
   const groupedThreads = useMemo(() => {
     const grouped = groupThreadsByTime(bookThreads);
     const sections: { key: string; label: string; threads: typeof bookThreads }[] = [
@@ -269,9 +271,9 @@ export function BookChatScreen({ route, navigation }: Props) {
             },
           ],
         );
-        return;
+        return false;
       }
-      await sendMessage(
+      void sendMessage(
         text,
         bookId,
         deepThinking,
@@ -280,14 +282,16 @@ export function BookChatScreen({ route, navigation }: Props) {
         resolvedAIConfig,
         snapshot,
       );
+      setQuotes(() => []);
+      return true;
     },
-    [bookId, readerSessionId, navigation, sendMessage, t],
+    [bookId, readerSessionId, navigation, sendMessage, setQuotes, t],
   );
 
-  const handleNewThread = useCallback(async () => {
-    if (activeThread && activeThread.messages.length === 0) return;
-    await createThread(bookId);
-  }, [activeThread, bookId, createThread]);
+  const handleNewThread = useCallback(() => {
+    setBookActiveThread(bookId, null);
+    closeSidebar();
+  }, [bookId, closeSidebar, setBookActiveThread]);
 
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportTitle = activeThread?.title || book?.meta?.title || t("chat.aiAssistant");
@@ -448,6 +452,8 @@ export function BookChatScreen({ route, navigation }: Props) {
     ],
   );
 
+  if (!entryReady) return <View style={s.container} />;
+
   return (
     <SafeAreaView style={s.container} edges={["top", "bottom"]}>
       <View style={s.shell}>
@@ -595,6 +601,7 @@ export function BookChatScreen({ route, navigation }: Props) {
             </TouchableOpacity>
             {!detached && excerptsOnly && <Text style={{ color: colors.mutedForeground, paddingHorizontal: 16, fontSize: 12 }}>{t("chat.excerptsOnly")}</Text>}
             <ChatInput
+              draftKey={draftKey}
               spoilerFree={protectReading}
               onSpoilerFreeChange={setProtectReading}
               onSend={handleSend}

@@ -15,7 +15,7 @@ import {
  * - Each book has its own active thread; general chat has its own.
  * - All threads are persisted to SQLite via core db module
  */
-import type { Message, MessageV2, ReasoningStep, Thread, ToolCall } from "../types";
+import type { AttachedQuote, Message, MessageV2, ReasoningStep, Thread, ToolCall } from "../types";
 
 export type ChatStreamingStep = "thinking" | "tool_calling" | "responding" | "idle";
 
@@ -35,10 +35,18 @@ export function getChatStreamingKey(bookId?: string | null): string {
   return bookId ? `book:${bookId}` : "general";
 }
 
+/** Drafts are scoped to both the assistant context and the selected conversation. */
+export function getChatDraftKey(bookId?: string | null, threadId?: string | null): string {
+  return JSON.stringify([bookId || null, threadId || null]);
+}
+
 export interface ChatState {
   threads: Thread[];
   generalActiveThreadId: string | null;
   bookActiveThreadIds: Record<string, string>;
+  drafts: Record<string, string>;
+  draftQuotes: Record<string, AttachedQuote[]>;
+  resumeOnEntry: Record<string, string>;
   isStreaming: boolean;
   streamingContent: string;
   streamingSessions: Record<string, ChatStreamingSession>;
@@ -47,6 +55,10 @@ export interface ChatState {
   currentStep: ChatStreamingStep;
   initialized: boolean;
 
+  setDraft: (key: string, text: string) => void;
+  setDraftQuotes: (key: string, quotes: AttachedQuote[]) => void;
+  beginChatEntry: (bookId?: string) => void;
+  leaveChat: (bookId?: string) => void;
   loadThreads: (bookId?: string) => Promise<void>;
   loadAllThreads: () => Promise<void>;
   createThread: (bookId?: string, title?: string) => Promise<Thread>;
@@ -85,6 +97,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   threads: [],
   generalActiveThreadId: null,
   bookActiveThreadIds: {},
+  drafts: {},
+  draftQuotes: {},
+  resumeOnEntry: {},
   isStreaming: false,
   streamingContent: "",
   streamingSessions: {},
@@ -92,6 +107,51 @@ export const useChatStore = create<ChatState>((set, get) => ({
   reasoning: [],
   currentStep: "idle",
   initialized: false,
+
+  setDraft: (key, text) =>
+    set((state) => {
+      const drafts = { ...state.drafts };
+      if (text) drafts[key] = text;
+      else delete drafts[key];
+      return { drafts };
+    }),
+
+  setDraftQuotes: (key, quotes) =>
+    set((state) => {
+      const draftQuotes = { ...state.draftQuotes };
+      if (quotes.length) draftQuotes[key] = quotes;
+      else delete draftQuotes[key];
+      return { draftQuotes };
+    }),
+
+  beginChatEntry: (bookId) =>
+    set((state) => {
+      const key = getChatStreamingKey(bookId);
+      const current = bookId
+        ? state.bookActiveThreadIds[bookId] || null
+        : state.generalActiveThreadId;
+      const stream = state.streamingSessions[key];
+      const resume = stream?.isStreaming ? stream.threadId : state.resumeOnEntry[key];
+      const draftKey = getChatDraftKey(bookId, current);
+      const hasDraft = Boolean(state.drafts[draftKey] || state.draftQuotes[draftKey]?.length);
+      const next = resume || (hasDraft ? current : null);
+      const resumeOnEntry = { ...state.resumeOnEntry };
+      delete resumeOnEntry[key];
+      return bookId
+        ? {
+            bookActiveThreadIds: { ...state.bookActiveThreadIds, [bookId]: next || "" },
+            resumeOnEntry,
+          }
+        : { generalActiveThreadId: next, resumeOnEntry };
+    }),
+
+  leaveChat: (bookId) =>
+    set((state) => {
+      const key = getChatStreamingKey(bookId);
+      const session = state.streamingSessions[key];
+      if (!session?.isStreaming) return state;
+      return { resumeOnEntry: { ...state.resumeOnEntry, [key]: session.threadId } };
+    }),
 
   loadThreads: async (bookId?: string) => {
     try {
@@ -308,7 +368,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
   addReasoningStep: (step) => set((state) => ({ reasoning: [...state.reasoning, step] })),
 
   setCurrentStep: (step) => set({ currentStep: step }),
-
 
   resetStreamingState: () =>
     set({
