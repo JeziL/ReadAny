@@ -1,4 +1,4 @@
-import { CheckIcon, ClockIcon, Loader2Icon, MoreVerticalIcon } from "@/components/ui/Icon";
+import { CheckIcon, ClockIcon, Loader2Icon, CoverMoreIcon } from "@/components/ui/Icon";
 import { useColors } from "@/styles/theme";
 import { getPlatformService } from "@readany/core/services";
 /**
@@ -351,7 +351,7 @@ export const BookCard = memo(function BookCard({
                 void openActions();
               }}
             >
-              <MoreVerticalIcon size={14} color="#fff" />
+              <CoverMoreIcon size={18} />
             </TouchableOpacity>
           </View>
         </View>

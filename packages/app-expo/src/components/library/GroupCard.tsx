@@ -1,4 +1,4 @@
-import { FolderIcon, MoreVerticalIcon } from "@/components/ui/Icon";
+import { FolderIcon, CoverMoreIcon } from "@/components/ui/Icon";
 import { type ThemeColors, radius, useColors } from "@/styles/theme";
 import { getPlatformService } from "@readany/core/services";
 import type { Book, BookGroup } from "@readany/core/types";
@@ -194,7 +194,7 @@ export const GroupCard = memo(function GroupCard({
                 onLongPress(group);
               }}
             >
-              <MoreVerticalIcon size={14} color="#fff" />
+              <CoverMoreIcon size={18} />
             </TouchableOpacity>
           </View>
         ) : null}

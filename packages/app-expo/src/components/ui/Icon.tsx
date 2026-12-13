@@ -136,6 +136,15 @@ export const FolderInputIcon = icon(() => (
   </>
 ));
 
+// White dots with a subtle outline stay visible on both light and dark covers.
+export const CoverMoreIcon = icon(() => (
+  <>
+    <Circle cx="12" cy="5" r="2.25" fill="#fff" stroke="#777" strokeWidth="1.2" />
+    <Circle cx="12" cy="12" r="2.25" fill="#fff" stroke="#777" strokeWidth="1.2" />
+    <Circle cx="12" cy="19" r="2.25" fill="#fff" stroke="#777" strokeWidth="1.2" />
+  </>
+));
+
 export const MoreVerticalIcon = icon(() => (
   <>
     <Circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none" />

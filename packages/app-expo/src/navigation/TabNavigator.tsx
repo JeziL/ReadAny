@@ -11,7 +11,6 @@ import { useTheme } from "@/styles/ThemeContext";
  */
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { useTranslation } from "react-i18next";
-import { Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export type TabParamList = {
@@ -29,21 +28,15 @@ export function TabNavigator() {
   const insets = useSafeAreaInsets();
   const layout = useResponsiveLayout();
 
-  const androidNavigationFallback =
-    Platform.OS === "android" ? (insets.bottom > 0 ? 28 : layout.isTablet ? 32 : 40) : 0;
-
-  // Some Android devices under-report or completely miss the bottom inset when
-  // classic three-button navigation is enabled, so we keep a larger fallback
-  // reserve in that case to stop the system bar from covering the tab bar.
-  const bottomInset =
-    Platform.OS === "android" ? Math.max(insets.bottom, androidNavigationFallback) : insets.bottom;
-
+  // React Navigation applies the system-reported safe-area inset as padding.
+  // A custom height must include that inset, but must not invent another one:
+  // on Android it may legitimately be zero when the system bar is hidden or
+  // the window already ends above it.
   const baseTabBarHeight = layout.isTabletLandscape ? 72 : layout.isTablet ? 76 : 60;
-  const tabBarHeight = baseTabBarHeight + bottomInset;
+  const tabBarHeight = baseTabBarHeight + insets.bottom;
 
   return (
     <Tab.Navigator
-      safeAreaInsets={{ ...insets, bottom: bottomInset }}
       screenOptions={{
         headerShown: false,
         tabBarHideOnKeyboard: false,
@@ -60,11 +53,7 @@ export function TabNavigator() {
           borderTopColor: colors.border,
           borderTopWidth: 0.5,
           paddingTop: layout.isTabletLandscape ? 8 : 4,
-          paddingBottom: bottomInset,
           height: tabBarHeight,
-        },
-        sceneStyle: {
-          paddingBottom: Platform.OS === "android" && insets.bottom === 0 ? 4 : 0,
         },
       }}
     >
